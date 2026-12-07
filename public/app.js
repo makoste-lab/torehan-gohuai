@@ -5,6 +5,7 @@ let role = null;            // 'host' | 'player'
 let code = null, hostToken = null, playerId = null, playerToken = null;
 let state = null;
 let selectedEnemy = null;
+let stageSelections = [];   // ステージ制のセットリスト（敵idの配列）
 let selHand = null, selHand2 = null, selItem = null, selWall = null, selPotionTarget = null;
 let pollTimer = null;
 let lastPhaseTurn = "";
@@ -45,6 +46,35 @@ async function resume() {
 }
 
 // ---------- ホスト ----------
+function stageCountSel() { return parseInt(($("stage-count") || {}).value || "1", 10); }
+function firstStageEnemyId() {
+  if (stageCountSel() > 1) return stageSelections[0] || null;
+  return selectedEnemy;
+}
+function renderStageSelectors() {
+  const n = stageCountSel();
+  const grid = $("enemy-grid"), box = $("stage-selects");
+  if (n <= 1) { grid.classList.remove("hidden"); box.classList.add("hidden"); box.innerHTML = ""; return; }
+  grid.classList.add("hidden"); box.classList.remove("hidden");
+  while (stageSelections.length < n) stageSelections.push(selectedEnemy || META.enemies[0].id);
+  stageSelections = stageSelections.slice(0, n);
+  box.innerHTML = "";
+  for (let i = 0; i < n; i++) {
+    const lab = document.createElement("label");
+    lab.className = "fld";
+    lab.innerHTML = `第${i + 1}ステージの敵`;
+    const s = document.createElement("select");
+    for (const e of META.enemies) {
+      const o = document.createElement("option");
+      o.value = e.id; o.textContent = e.name;
+      if (stageSelections[i] === e.id) o.selected = true;
+      s.appendChild(o);
+    }
+    s.onchange = () => { stageSelections[i] = s.value; updateHpPreview(); };
+    lab.appendChild(s);
+    box.appendChild(lab);
+  }
+}
 function showHostSetup() {
   show("view-host-setup");
   const grid = $("enemy-grid"); grid.innerHTML = "";
@@ -55,6 +85,9 @@ function showHostSetup() {
     b.onclick = () => { selectedEnemy = e.id; showHostSetup(); };
     grid.appendChild(b);
   }
+  const sc = $("stage-count");
+  sc.onchange = () => { renderStageSelectors(); updateHpPreview(); };
+  renderStageSelectors();
   const sel = $("team-count"); sel.innerHTML = "";
   for (let i = 1; i <= 15; i++) {
     const o = document.createElement("option");
@@ -71,13 +104,14 @@ function updateHpPreview() {
   if (table[n]) hpText = `規定HP ${table[n]}`;
   else if (n < 4) hpText = `規定HP ${n * 3}（推定値）`;
   else { let hp = 45, inc = 7; for (let t = 12; t <= n; t++) { hp += inc; if ((t - 11) % 2 === 0) inc++; } hpText = `規定HP ${hp}（推定値）`; }
-  const e = META.enemies.find(x => x.id === selectedEnemy);
+  const e = META.enemies.find(x => x.id === firstStageEnemyId());
   if (e) {
     if (e.hpType === "base") hpText += ` ＋ 修正${e.modifier} ＝ 敵HP ${parseInt(hpText.match(/\d+/)[0], 10) + e.modifier}`;
     if (e.hpType === "teams") hpText = `敵HP ＝ チーム数（${n}）`;
     if (e.hpType === "none") hpText = "HPなし（逃魂ルール）";
     if (e.hpType === "storm") hpText = "HPは開始前のじゃんけんで決まります";
   }
+  if (stageCountSel() > 1) hpText += `（第1ステージの目安。各ステージの敵HPは、そのステージ開始時点の参加人数で決まります）`;
   $("hp-preview").textContent = hpText;
   const caps = { "せんし": 3, "プリンセス": 3, "ドワーフ": 2, "エスパー": 1, "にんじゃ": 1, "ぶどうか": 1, "まほうつかい": 1 };
   const order = ["せんし", "プリンセス", "ドワーフ", "ぶどうか", "にんじゃ", "せんし", "プリンセス", "まほうつかい", "エスパー"];
@@ -86,13 +120,23 @@ function updateHpPreview() {
   $("caps-preview").textContent = "キャラ枠：" + Object.entries(caps).map(([k, v]) => `${k} ${v}`).join("／");
 }
 async function createRoom() {
-  if (!selectedEnemy) { alert("敵を選んでください"); return; }
+  const n = stageCountSel();
+  let enemyIds;
+  if (n > 1) {
+    if (stageSelections.length !== n || stageSelections.some(x => !x)) { alert("各ステージの敵を選んでください"); return; }
+    enemyIds = stageSelections.slice();
+  } else {
+    if (!selectedEnemy) { alert("敵を選んでください"); return; }
+    enemyIds = [selectedEnemy];
+  }
   try {
-    const j = await api("/api/rooms", { enemyId: selectedEnemy, teamCount: parseInt($("team-count").value, 10) });
+    const j = await api("/api/rooms", { enemyIds, teamCount: parseInt($("team-count").value, 10) });
     role = "host"; code = j.code; hostToken = j.hostToken; state = j.state;
     saveSession(); show("view-host-room"); render(); startPoll();
   } catch (e) { alert(e.message); }
 }
+async function hostNextStage() { try { state = (await api(`/api/rooms/${code}/next-stage`, { hostToken })).state; render(); } catch (e) { alert(e.message); } }
+async function drawGacha() { try { state = (await api(`/api/rooms/${code}/gacha`, { playerId, token: playerToken })).state; render(); } catch (e) { alert(e.message); } }
 async function hostStart() { try { state = (await api(`/api/rooms/${code}/start`, { hostToken })).state; render(); } catch (e) { alert(e.message); } }
 async function hostClose() { try { state = (await api(`/api/rooms/${code}/close`, { hostToken })).state; render(); } catch (e) { alert(e.message); } }
 async function hostNext() { try { state = (await api(`/api/rooms/${code}/next`, { hostToken })).state; render(); } catch (e) { alert(e.message); } }
@@ -113,24 +157,44 @@ async function checkRoom() {
     showCharSelect(); startPoll();
   } catch (e) { $("join-error").textContent = e.message; }
 }
+// サーバー側 baseHP と同じ規定HP計算（途中参戦時のスケーリング予測表示用）
+function clientBaseHP(n) {
+  const table = { 4: 12, 5: 15, 6: 19, 7: 23, 8: 28, 9: 33, 10: 39, 11: 45 };
+  if (table[n] != null) return table[n];
+  if (n < 4) return n * 3;
+  let hp = 45, inc = 7;
+  for (let t = 12; t <= n; t++) { hp += inc; if ((t - 11) % 2 === 0) inc++; }
+  return hp;
+}
 function showCharSelect() {
   show("view-char");
   const late = state.phase !== "lobby";
+  const overCap = late && state.players.length >= state.teamCount;
+  const atMax = late && state.players.length >= (state.maxTeams || 15);
   const lateNote = $("char-late");
-  if (lateNote) lateNote.textContent = late
-    ? "バトルはもう始まっています。途中参戦できます（ハートは敵の残り具合に応じて、減った状態でスタートします）。"
-    : "";
+  if (lateNote) lateNote.textContent = !late ? "" : atMax
+    ? "バトルは始まっていますが、参加人数が上限（15チーム）に達しているため、これ以上参戦できません。"
+    : overCap
+      ? `バトルはもう始まっています。設定チーム数（${state.teamCount}チーム）を超えての途中参戦です。参戦すると味方が増える分、敵のハートも上がります（ハートは敵の残り具合に応じて、減った状態でスタートします）。`
+      : "バトルはもう始まっています。途中参戦できます（ハートは敵の残り具合に応じて、減った状態でスタートします）。";
   const grid = $("char-grid"); grid.innerHTML = "";
   const counts = state.charCounts || {};
   for (const a of META.allies) {
     const cap = state.caps[a.name] || 0, used = counts[a.name] || 0, left = cap - used;
     let startNote = "";
     if (late && state.enemyHP != null && state.enemyMaxHP) {
-      const sh = Math.max(1, Math.ceil(a.hp * (state.enemyHP / state.enemyMaxHP)));
+      // 設定超過の参戦では、敵HPが上がったあとの割合でスタートHPが決まる
+      let hp = state.enemyHP, max = state.enemyMaxHP;
+      if (overCap && state.enemy.hpType === "base") {
+        const eff = Math.max(state.scaledTeams || state.teamCount, state.teamCount);
+        const d = clientBaseHP(eff + 1) - clientBaseHP(eff);
+        hp += d; max += d;
+      }
+      const sh = Math.max(1, Math.ceil(a.hp * (hp / max)));
       startNote = `<span class="dt">途中参戦：ハート${sh}でスタート</span>`;
     }
     const b = document.createElement("button");
-    b.className = "pick"; b.disabled = left <= 0;
+    b.className = "pick"; b.disabled = left <= 0 || atMax;
     b.innerHTML = `<img src="${esc(a.img)}" alt=""><span class="nm">${esc(a.name)}（ハート${a.hp}）</span>
       <span class="dt">かち 敵に${a.win.damage}${a.draw.target === "enemy" ? `／あいこ 敵に${a.draw.damage}` : `／あいこ 自分${a.draw.damage}`}${a.lose.target === "self" ? `／まけ 自分${a.lose.damage}` : ""}</span>
       <span class="dt">${a.boosters ? `ブースター×${a.boosters} ` : ""}${a.potions ? `ポーション×${a.potions} ` : ""}${a.walls ? `壁×${a.walls}` : ""}</span>
@@ -207,7 +271,21 @@ function enemyHtml() {
       ? `<div class="verdict victory">Victory!!</div>`
       : `<div class="verdict lose">Lose...</div>`;
   }
-  return `<div class="enemy-hero"><h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
+  let stageHtml = "";
+  if (state.stageCount > 1 && state.stageList) {
+    const chips = state.stageList.map((s, i) =>
+      `<span class="stage-chip ${i === state.stageIndex ? "now" : i < state.stageIndex ? "done" : ""}">第${i + 1}：${esc(s.name)}</span>`).join(" → ");
+    stageHtml = `<p class="stage-banner">第${state.stageIndex + 1}ステージ ／ 全${state.stageCount}ステージ</p><p class="stage-list">${chips}</p>`;
+  }
+  return `<div class="enemy-hero">${stageHtml}<h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
+}
+function gachaHtml() {
+  if (state.phase !== "gacha" || !state.gacha) return "";
+  const rows = state.players.map(p => {
+    const r = state.gacha.results[p.id];
+    return `<div class="result-entry"><b>${esc(p.name)}</b>（${esc(p.charName)}）：${r ? `🎁 ${esc(r.label)}${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}` : "まだ引いていません"}</div>`;
+  }).join("");
+  return `<div class="banner win">🎉 第${state.stageIndex + 1}ステージ クリア！</div><p class="myhp">ガチャ結果（${state.gacha.drawnCount}/${state.gacha.totalCount}人）</p>${rows}`;
 }
 function playersTableHtml() {
   let rows = state.players.map(p => `<tr class="${p.alive ? "" : "dead"}"><td>${esc(p.name)}${p.lateJoin ? ' <span class="late">途中参戦</span>' : ""}</td><td>${esc(p.charName)}</td><td>❤ ${p.hp}/${p.maxHP}</td><td>${p.alive ? (p.resting ? "やすみ中" : (p.submitted ? "送信ずみ ✅" : "考え中…")) : "たおれた"}</td><td>${p.boosters ? `ブースター${p.boosters} ` : ""}${p.potions ? `ポーション${p.potions} ` : ""}${p.walls ? `壁${p.walls}` : ""}</td></tr>`).join("");
@@ -219,7 +297,8 @@ function resultHtml() {
   if (!r) return "";
   if (r.opening) return `<div class="result-entry">${esc(r.text)}</div>`;
   let h = "";
-  if (r.victory) h += `<div class="banner win">🎉 勝利！</div>`;
+  if (r.stageClear) h += `<div class="banner win">🎉 ステージクリア！</div>`;
+  else if (r.victory) h += `<div class="banner win">🎉 勝利！</div>`;
   if (r.defeat) h += `<div class="banner lose">全員たおれてしまった…</div>`;
   h += `<p class="myhp">ターン${r.turn} 結果：敵の手は <b>${esc(r.enemyHand)}</b>${r.entries.some(e => e.hand2) ? `（ブースター2回目：${esc(r.enemyHand2)}）` : ""}／敵へのダメージ合計 ${r.totalEnemyDmg}</p>`;
   if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！</div>`;
@@ -234,15 +313,19 @@ function logHtml() { return state.log.map(l => `<div>${esc(l)}</div>`).join("");
 
 function render() {
   if (!state) return;
-  const key = state.phase + ":" + state.turn + ":" + state.players.length;
+  const key = state.phase + ":" + (state.stageIndex || 0) + ":" + state.turn + ":" + state.players.length;
   // フェーズ／ターンが変わったら入力選択をリセット
   if (key !== lastPhaseTurn) { selHand = selHand2 = selItem = selWall = selPotionTarget = null; }
   if (role === "host") {
     $("host-code").textContent = state.code;
-    $("host-main").innerHTML = enemyHtml() + playersTableHtml() + (state.phase === "result" || state.phase === "finished" ? resultHtml() : "");
+    $("host-main").innerHTML = enemyHtml() + playersTableHtml() + (state.phase === "result" || state.phase === "finished" ? resultHtml() : "") + gachaHtml();
     $("host-start").classList.toggle("hidden", state.phase !== "lobby");
     $("host-close").classList.toggle("hidden", state.phase !== "battle");
     $("host-next").classList.toggle("hidden", state.phase !== "result");
+    $("host-next-stage").classList.toggle("hidden", state.phase !== "gacha");
+    if (state.phase === "gacha" && state.gacha && state.gacha.pendingNames.length)
+      $("host-next-stage").textContent = `次のステージへ（未実施：${state.gacha.pendingNames.join("、")}）`;
+    else $("host-next-stage").textContent = "次のステージへ";
     $("host-log").innerHTML = logHtml();
     $("host-log").scrollTop = 1e6;
   } else if (role === "player") {
@@ -253,6 +336,7 @@ function render() {
     if (me) h += `<p class="myhp">${esc(me.name)}（${esc(me.charName)}）❤ ${me.hp}/${me.maxHP}${me.lateJoin ? ' <span class="late">途中参戦</span>' : ""}${me.alive ? "" : " たおれた"}</p>`;
     h += playersTableHtml();
     if (state.phase === "result" || state.phase === "finished") h += resultHtml();
+    if (state.phase === "gacha") h += gachaHtml();
     $("player-main").innerHTML = h;
     $("player-log").innerHTML = logHtml();
     renderPlayerAction(me);
@@ -275,6 +359,15 @@ function renderPlayerAction(me) {
     return;
   }
   if (state.phase === "result") { box.innerHTML = "<p class='myhp'>次のターンを待ってね</p>"; return; }
+  if (state.phase === "gacha") {
+    const r = state.gacha && state.gacha.results[me.id];
+    if (r) {
+      box.innerHTML = `<p class="myhp">🎁 あなたのガチャ結果：「${esc(r.label)}」${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}</p><p class='myhp'>ホストが次のステージを始めるのを待ってね</p>`;
+    } else {
+      box.innerHTML = `<p class="myhp">ステージクリア！🎁 ガチャを1回引けます${me.alive ? "" : "（たおれていても引けます。回復かアイテムで復活！）"}</p><button class="big wide" onclick="drawGacha()">🎁 ガチャを引く！</button>`;
+    }
+    return;
+  }
   // battle
   if (!me.alive) { box.innerHTML = "<p class='myhp'>たおれてしまった…みんなを応援してね</p>"; return; }
   if (me.resting) { box.innerHTML = "<p class='myhp'>この回は1回やすみです</p>"; return; }
@@ -292,8 +385,9 @@ function renderPlayerAction(me) {
     potionTarget = `<p class="myhp">ポーションで回復する相手を選んでね</p><div class="targets">${targets.map(p => `<button class="target-btn ${selPotionTarget === p.id ? "selected" : ""}" onclick="pickPotionTarget('${p.id}')">${p.id === me.id ? "自分" : esc(p.name)}（${esc(p.charName)}）❤ ${p.hp}/${p.maxHP}</button>`).join("")}</div><p class="note">ポーションを使うターンは回復のみで、攻撃はしません。</p>`;
   }
   // 壁：守る味方を大きなボタンで選ぶ（カード全体がタップ可能）。本人も通常通り戦う。
+  // ドワーフのほか、ガチャで壁を獲得したキャラも使える（所持数が判定基準）。
   let wall = "";
-  if (me.charId === "dwarf" && me.walls > 0 && !noItems) {
+  if (me.walls > 0 && !noItems) {
     const others = state.players.filter(p => p.id !== me.id && p.alive);
     wall = `<p class="myhp">壁（残り${me.walls}）：守る味方を選んでね</p><div class="targets">
       <button class="target-btn ${!selWall ? "selected" : ""}" onclick="pickWall(null)">壁を使わない</button>

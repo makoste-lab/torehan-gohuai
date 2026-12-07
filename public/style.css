@@ -63,3 +63,11 @@ select.wallsel { padding: 10px; border-radius: 10px; font-size: 1rem; width: 100
 .target-btn { width: 100%; padding: 16px; font-size: 1.05rem; text-align: left; background: rgba(255,255,255,.12); color: #fff; border: 3px solid transparent; border-radius: 12px; min-height: 56px; }
 .target-btn.selected { border-color: #4cc9f0; background: rgba(76,201,240,.22); }
 .late { background: #ffb703; color: #402e00; border-radius: 6px; padding: 1px 6px; font-size: .78rem; font-weight: bold; white-space: nowrap; }
+
+/* ステージ制 */
+.stage-banner { text-align: center; font-size: 1.25rem; font-weight: bold; margin: 4px 0; color: #ffd93b; }
+.stage-list { text-align: center; margin: 2px 0 8px; }
+.stage-chip { display: inline-block; padding: 3px 9px; border-radius: 999px; background: rgba(255,255,255,.12); font-size: .85rem; margin: 2px 0; }
+.stage-chip.now { background: rgba(76,201,240,.35); border: 2px solid #4cc9f0; font-weight: bold; }
+.stage-chip.done { opacity: .55; text-decoration: line-through; }
+#stage-selects .fld { margin-bottom: 8px; }
