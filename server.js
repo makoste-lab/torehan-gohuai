@@ -234,6 +234,19 @@ function resolveTurn(room) {
     if (e.outcome === "win") winTeams.push(e);
   }
 
+  // ヘビー・ベビー・ベアー: 3の倍数ターンは、味方が受ける自分ダメージ（じゃんけん結果による通常分のみ）が2倍になる。
+  // ここは基本計算の直後なので、ブースターは「軽い方1回分」で確定した後に×2される。
+  // 波動・破壊光線・憑依などの追加ダメージはこの後に加算されるため倍化の対象外。ポーション回復も対象外。
+  // 壁の引き受けはこの後で行われるため、壁は倍化後のダメージを引き受ける。
+  const heavyFired = enemy.special === "heavybaby" && room.turn % 3 === 0;
+  if (heavyFired) {
+    for (const e of entries) {
+      if (e.skipped) continue;
+      if (e.selfDmg > 0) { e.selfDmg *= 2; e.doubled = true; }
+    }
+    room.log.push("ヘビー・ベビー・ベアー：3回ごと！このターンは味方が受けるダメージが2倍！");
+  }
+
   // 敵の特殊ルール（ダメージ集計系）
   if (enemy.special === "flying" && winTeams.length === 1) {
     winTeams[0].enemyDmg = 0; winTeams[0].note = "勝ちチームが1チームだけなのでダメージ無効";
@@ -249,10 +262,6 @@ function resolveTurn(room) {
   if (enemy.special === "giant" && room.turn % 3 === 0) {
     for (const e of entries) e.enemyDmg = 0;
     room.log.push("うつくしすぎるジャイアン：3回ごとのノーダメージ！");
-  }
-  if (enemy.special === "heavybaby" && room.turn % 3 === 0) {
-    for (const e of entries) e.enemyDmg *= 2;
-    room.log.push("ヘビー・ベビー・ベアー：3回ごとのダメージ倍化！");
   }
 
   for (const e of entries) totalEnemyDmg += e.enemyDmg;
@@ -355,7 +364,7 @@ function resolveTurn(room) {
   for (const h of healEvents) {
     room.log.push(`ポーション：${h.fromName} が ${h.toName} を ${h.amount} 回復した`);
   }
-  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, victory, defeat, stageClear: false };
+  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, heavyFired, victory, defeat, stageClear: false };
   room.log.push(`ターン${room.turn}：敵の手は ${enemyHand}。敵へのダメージ合計 ${totalEnemyDmg}${enemy.special === "nigedama" ? "" : `、敵HP ${room.enemyHP}`}`);
   room.submissions.clear();
   if (victory && room.stageCount > 1 && room.stageIndex < room.stageCount - 1) {
@@ -589,7 +598,12 @@ const server = http.createServer(async (req, res) => {
   if (!full.startsWith(PUBLIC)) { res.writeHead(403); return res.end("Forbidden"); }
   fs.readFile(full, (err, data) => {
     if (err) { res.writeHead(404); return res.end("Not Found"); }
-    res.writeHead(200, { "Content-Type": MIME[path.extname(full)] || "application/octet-stream" });
+    const ext = path.extname(full);
+    const headers = { "Content-Type": MIME[ext] || "application/octet-stream" };
+    // コード類（html/js/css）はキャッシュさせない。更新前の古い画面のまま遊び続けると
+    // 新フェーズ（ガチャ等）の画面に切り替わらない事故になるため。画像は対象外。
+    if ([".html", ".js", ".css"].includes(ext)) headers["Cache-Control"] = "no-store";
+    res.writeHead(200, headers);
     res.end(data);
   });
 });

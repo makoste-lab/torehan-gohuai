@@ -67,7 +67,7 @@ const ENEMIES = [
   { slide: 8,  name: "トリオ・ラビッタ",         hpType: "base", modifier: 3,  note: "規定ハート+3。3回ごとにあいこも負けと同じとする", special: "rabita" },
   { slide: 9,  name: "フライング・フィート",     hpType: "base", modifier: 0,  note: "規定ハート。勝ちチームが1チームだけの場合、そのダメージは無効", special: "flying" },
   { slide: 10, name: "う○こくん",               hpType: "base", modifier: 2,  note: "規定HP+2。あいこの時、次の回1回やすみ", special: "unko" },
-  { slide: 11, name: "ヘビー・ベビー・ベアー",   hpType: "base", modifier: 0,  note: "規定HP。3回ごとにダメージが倍化（この実装では3の倍数のターンに敵ダメージ×2）", special: "heavybaby" },
+  { slide: 11, name: "ヘビー・ベビー・ベアー",   hpType: "base", modifier: 0,  note: "規定HP。3回ごとに、味方が受けるダメージが倍化（この実装では3の倍数のターンに自分ダメージ×2。波動などの追加ダメージは対象外）", special: "heavybaby" },
   { slide: 12, name: "うつくしすぎるジャイアン", hpType: "base", modifier: 3,  note: "規定HP+3。3回ごとにノーダメージ", special: "giant" },
   { slide: 13, name: "プライムシューター",       hpType: "base", modifier: 2,  note: "規定HP+2。あいこが攻撃になるキャラ（にんじゃ・ぶどうか・まほうつかい）のあいこが無効", special: "shooter" },
   { slide: 14, name: "バイキンマン",             hpType: "base", modifier: 2,  note: "規定HP+2。あいこ：初め設定通り、3回目からそれぞれ-1（この実装では3ターン目以降あいこ効果-1）", special: "baikin" },
