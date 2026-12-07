@@ -303,9 +303,10 @@ function resultHtml() {
   h += `<p class="myhp">ターン${r.turn} 結果：敵の手は <b>${esc(r.enemyHand)}</b>${r.entries.some(e => e.hand2) ? `（ブースター2回目：${esc(r.enemyHand2)}）` : ""}／敵へのダメージ合計 ${r.totalEnemyDmg}</p>`;
   if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！</div>`;
   if (r.beamFired) h += `<div class="banner">💥 ミュウツーの「はかいこうせん」が発動！</div>`;
+  if (r.heavyFired) h += `<div class="banner">🐻 ヘビー・ベビー・ベアー：このターンは味方へのダメージ2倍！</div>`;
   for (const e of r.entries) {
     const oc = e.outcome === "win" ? "かち！" : e.outcome === "draw" ? "あいこ" : e.outcome === "lose" ? "まけ" : "―";
-    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
+    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}${e.doubled ? "（2倍適用）" : ""}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
   }
   return h;
 }
@@ -368,6 +369,8 @@ function renderPlayerAction(me) {
     }
     return;
   }
+  // 想定外のフェーズではバトル入力を出さず、切り替え中であることを示す（古い画面のまま固まるのを防ぐ）
+  if (state.phase !== "battle") { box.innerHTML = "<p class='myhp'>画面の切り替え中です…切り替わらない場合はページを再読み込みしてください</p>"; return; }
   // battle
   if (!me.alive) { box.innerHTML = "<p class='myhp'>たおれてしまった…みんなを応援してね</p>"; return; }
   if (me.resting) { box.innerHTML = "<p class='myhp'>この回は1回やすみです</p>"; return; }
@@ -435,6 +438,22 @@ function startPoll() {
   }, 1500);
 }
 function stopPoll() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+// 画面復帰時の即時同期：スマホではタブが裏に回る／画面ロックでポーリングのタイマーが止まることがあり、
+// 戻ってきても古い画面（バトル入力等）のままになることがある。復帰した瞬間に最新状態を取り直し、
+// タイマーが止まっていたら再起動して、フェーズ変化（ガチャ等）へ即座に切り替える。
+async function syncNow() {
+  if (!code || !role) return;
+  const inRoom = ["view-host-room", "view-player-room", "view-char"].some(v => !$(v).classList.contains("hidden"));
+  if (!inRoom) return;
+  try {
+    const j = await api(`/api/rooms/${code}/state`);
+    state = j.state; render();
+  } catch { /* ルーム終了時などは無視 */ }
+  startPoll();
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) syncNow(); });
+window.addEventListener("pageshow", () => { syncNow(); });
+window.addEventListener("focus", () => { syncNow(); });
 
 // ---------- BGM（Web Audio APIで生成するバトル風ループ曲） ----------
 const bgm = { ctx: null, master: null, timer: null, nextTime: 0, step: 0, playing: false,
