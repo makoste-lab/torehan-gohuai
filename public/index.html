@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>トレハン ゴーファイ</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="bg"></div>
+<div class="overlay"></div>
+<main id="app">
+  <h1 class="title">トレハン ゴーファイ</h1>
+
+  <!-- トップ -->
+  <section id="view-top" class="card">
+    <p class="lead">みんなでじゃんけんバトル！</p>
+    <div class="row">
+      <button class="big" onclick="showHostSetup()">ホストになる<br><small>敵を選んでルームを作る</small></button>
+      <button class="big" onclick="showJoin()">プレイヤーで参加<br><small>参加コードを入力</small></button>
+    </div>
+    <p id="resume-note" class="note"></p>
+    <button id="resume-btn" class="sub hidden" onclick="resume()">前回の続きを開く</button>
+  </section>
+
+  <!-- ホスト: セットアップ -->
+  <section id="view-host-setup" class="card hidden">
+    <h2>敵を選んでね</h2>
+    <div id="enemy-grid" class="grid"></div>
+    <label class="fld">参加チーム数
+      <select id="team-count"></select>
+    </label>
+    <p id="hp-preview" class="note"></p>
+    <p id="caps-preview" class="note"></p>
+    <button class="big wide" onclick="createRoom()">ルームを作る</button>
+    <button class="sub" onclick="goTop()">もどる</button>
+  </section>
+
+  <!-- ホスト: ルーム -->
+  <section id="view-host-room" class="card wide-card hidden">
+    <div class="code-box">参加コード <span id="host-code" class="code"></span></div>
+    <p class="note">友達はこのページのURLを開いて「プレイヤーで参加」→ このコードを入れてね</p>
+    <div id="host-main"></div>
+    <div class="row">
+      <button id="host-start" class="big hidden" onclick="hostStart()">バトル開始！</button>
+      <button id="host-close" class="big hidden" onclick="hostClose()">締め切る（結果発表）</button>
+      <button id="host-next" class="big hidden" onclick="hostNext()">次のターンへ</button>
+    </div>
+    <button class="sub danger" onclick="hostEnd()">ルームを終了する</button>
+    <h3>進行ログ</h3>
+    <div id="host-log" class="log"></div>
+  </section>
+
+  <!-- プレイヤー: 参加 -->
+  <section id="view-join" class="card hidden">
+    <h2>ルームに参加</h2>
+    <label class="fld">参加コード（4けた）
+      <input id="join-code" inputmode="numeric" maxlength="4" placeholder="例: 1234">
+    </label>
+    <label class="fld">なまえ
+      <input id="join-name" maxlength="20" placeholder="例: たろう">
+    </label>
+    <button class="big wide" onclick="checkRoom()">キャラ選択へ</button>
+    <button class="sub" onclick="goTop()">もどる</button>
+    <p id="join-error" class="error"></p>
+  </section>
+
+  <!-- プレイヤー: キャラ選択 -->
+  <section id="view-char" class="card hidden">
+    <h2>キャラを選んでね</h2>
+    <p class="note">枠がいっぱいのキャラは選べません。残り枠は自動で更新されます。</p>
+    <div id="char-grid" class="grid"></div>
+    <p id="char-error" class="error"></p>
+    <button class="sub" onclick="goTop()">もどる</button>
+  </section>
+
+  <!-- プレイヤー: バトル -->
+  <section id="view-player-room" class="card wide-card hidden">
+    <div id="player-main"></div>
+    <div id="player-action"></div>
+    <h3>進行ログ</h3>
+    <div id="player-log" class="log"></div>
+  </section>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>
