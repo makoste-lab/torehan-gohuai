@@ -1,0 +1,1 @@
+{"description":"トレハン ゴーファイ 公開版（みんなで遊べるじゃんけんバトル）","engines":{"node":">=18"},"main":"server.js","name":"torehan-gohuai-public","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
