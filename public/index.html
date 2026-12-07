@@ -9,6 +9,7 @@
 <body>
 <div class="bg"></div>
 <div class="overlay"></div>
+<button id="bgm-btn" class="bgm-btn" onclick="toggleBgm()">🔊 BGM ON</button>
 <main id="app">
   <h1 class="title">トレハン ゴーファイ</h1>
 
@@ -69,6 +70,7 @@
   <section id="view-char" class="card hidden">
     <h2>キャラを選んでね</h2>
     <p class="note">枠がいっぱいのキャラは選べません。残り枠は自動で更新されます。</p>
+    <p id="char-late" class="note"></p>
     <div id="char-grid" class="grid"></div>
     <p id="char-error" class="error"></p>
     <button class="sub" onclick="goTop()">もどる</button>

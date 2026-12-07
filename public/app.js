@@ -5,7 +5,7 @@ let role = null;            // 'host' | 'player'
 let code = null, hostToken = null, playerId = null, playerToken = null;
 let state = null;
 let selectedEnemy = null;
-let selHand = null, selHand2 = null, selItem = null, selWall = null;
+let selHand = null, selHand2 = null, selItem = null, selWall = null, selPotionTarget = null;
 let pollTimer = null;
 let lastPhaseTurn = "";
 
@@ -115,15 +115,26 @@ async function checkRoom() {
 }
 function showCharSelect() {
   show("view-char");
+  const late = state.phase !== "lobby";
+  const lateNote = $("char-late");
+  if (lateNote) lateNote.textContent = late
+    ? "バトルはもう始まっています。途中参戦できます（ハートは敵の残り具合に応じて、減った状態でスタートします）。"
+    : "";
   const grid = $("char-grid"); grid.innerHTML = "";
   const counts = state.charCounts || {};
   for (const a of META.allies) {
     const cap = state.caps[a.name] || 0, used = counts[a.name] || 0, left = cap - used;
+    let startNote = "";
+    if (late && state.enemyHP != null && state.enemyMaxHP) {
+      const sh = Math.max(1, Math.ceil(a.hp * (state.enemyHP / state.enemyMaxHP)));
+      startNote = `<span class="dt">途中参戦：ハート${sh}でスタート</span>`;
+    }
     const b = document.createElement("button");
     b.className = "pick"; b.disabled = left <= 0;
     b.innerHTML = `<img src="${esc(a.img)}" alt=""><span class="nm">${esc(a.name)}（ハート${a.hp}）</span>
       <span class="dt">かち 敵に${a.win.damage}${a.draw.target === "enemy" ? `／あいこ 敵に${a.draw.damage}` : `／あいこ 自分${a.draw.damage}`}${a.lose.target === "self" ? `／まけ 自分${a.lose.damage}` : ""}</span>
       <span class="dt">${a.boosters ? `ブースター×${a.boosters} ` : ""}${a.potions ? `ポーション×${a.potions} ` : ""}${a.walls ? `壁×${a.walls}` : ""}</span>
+      ${startNote}
       <span class="dt">${left > 0 ? `あと ${left} 枠` : "満員"}</span>`;
     b.onclick = () => joinRoom(a.id);
     grid.appendChild(b);
@@ -154,9 +165,10 @@ async function submitTurn() {
   if (!selHand) { alert("手を選んでください"); return; }
   if (selItem === "booster" && !selHand2) { alert("ブースターの2回目の手を選んでください"); return; }
   try {
-    const body = { playerId, token: playerToken, hand: selHand, item: selItem, hand2: selHand2, wallTargetId: selWall };
+    const body = { playerId, token: playerToken, hand: selHand, item: selItem, hand2: selHand2, wallTargetId: selWall,
+      potionTargetId: selItem === "potion" ? (selPotionTarget || playerId) : null };
     state = (await api(`/api/rooms/${code}/submit`, body)).state;
-    selHand = selHand2 = selItem = selWall = null;
+    // 選択は保持する（ホストが締め切るまで変更して送信し直せる）
     render();
   } catch (e) { alert(e.message); }
 }
@@ -189,10 +201,16 @@ function enemyHtml() {
     const t = state.players.find(p => p.id === state.pakkunTargetId);
     if (t) extra += `<p class="note">パックンフラワーの指定チーム：${esc(t.name)}</p>`;
   }
-  return `<div class="enemy-hero"><h2>${esc(e.name)}</h2><img src="${esc(e.img)}" alt=""><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
+  let verdict = "";
+  if (state.phase === "finished") {
+    verdict = state.winner === "players"
+      ? `<div class="verdict victory">Victory!!</div>`
+      : `<div class="verdict lose">Lose...</div>`;
+  }
+  return `<div class="enemy-hero"><h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
 }
 function playersTableHtml() {
-  let rows = state.players.map(p => `<tr class="${p.alive ? "" : "dead"}"><td>${esc(p.name)}</td><td>${esc(p.charName)}</td><td>❤ ${p.hp}/${p.maxHP}</td><td>${p.alive ? (p.resting ? "やすみ中" : (p.submitted ? "送信ずみ ✅" : "考え中…")) : "たおれた"}</td><td>${p.boosters ? `ブースター${p.boosters} ` : ""}${p.potions ? `ポーション${p.potions} ` : ""}${p.walls ? `壁${p.walls}` : ""}</td></tr>`).join("");
+  let rows = state.players.map(p => `<tr class="${p.alive ? "" : "dead"}"><td>${esc(p.name)}${p.lateJoin ? ' <span class="late">途中参戦</span>' : ""}</td><td>${esc(p.charName)}</td><td>❤ ${p.hp}/${p.maxHP}</td><td>${p.alive ? (p.resting ? "やすみ中" : (p.submitted ? "送信ずみ ✅" : "考え中…")) : "たおれた"}</td><td>${p.boosters ? `ブースター${p.boosters} ` : ""}${p.potions ? `ポーション${p.potions} ` : ""}${p.walls ? `壁${p.walls}` : ""}</td></tr>`).join("");
   if (!rows) rows = `<tr><td colspan="5">まだ誰も参加していません</td></tr>`;
   return `<table class="players"><tr><th>なまえ</th><th>キャラ</th><th>ハート</th><th>状態</th><th>アイテム</th></tr>${rows}</table>`;
 }
@@ -205,9 +223,10 @@ function resultHtml() {
   if (r.defeat) h += `<div class="banner lose">全員たおれてしまった…</div>`;
   h += `<p class="myhp">ターン${r.turn} 結果：敵の手は <b>${esc(r.enemyHand)}</b>${r.entries.some(e => e.hand2) ? `（ブースター2回目：${esc(r.enemyHand2)}）` : ""}／敵へのダメージ合計 ${r.totalEnemyDmg}</p>`;
   if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！</div>`;
+  if (r.beamFired) h += `<div class="banner">💥 ミュウツーの「はかいこうせん」が発動！</div>`;
   for (const e of r.entries) {
     const oc = e.outcome === "win" ? "かち！" : e.outcome === "draw" ? "あいこ" : e.outcome === "lose" ? "まけ" : "―";
-    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.heal ? ` 回復${e.heal}` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
+    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
   }
   return h;
 }
@@ -216,6 +235,8 @@ function logHtml() { return state.log.map(l => `<div>${esc(l)}</div>`).join("");
 function render() {
   if (!state) return;
   const key = state.phase + ":" + state.turn + ":" + state.players.length;
+  // フェーズ／ターンが変わったら入力選択をリセット
+  if (key !== lastPhaseTurn) { selHand = selHand2 = selItem = selWall = selPotionTarget = null; }
   if (role === "host") {
     $("host-code").textContent = state.code;
     $("host-main").innerHTML = enemyHtml() + playersTableHtml() + (state.phase === "result" || state.phase === "finished" ? resultHtml() : "");
@@ -229,7 +250,7 @@ function render() {
     if (!$("view-char").classList.contains("hidden")) { showCharSelect(); return; }
     const me = state.players.find(p => p.id === playerId);
     let h = enemyHtml();
-    if (me) h += `<p class="myhp">${esc(me.name)}（${esc(me.charName)}）❤ ${me.hp}/${me.maxHP}${me.alive ? "" : " たおれた"}</p>`;
+    if (me) h += `<p class="myhp">${esc(me.name)}（${esc(me.charName)}）❤ ${me.hp}/${me.maxHP}${me.lateJoin ? ' <span class="late">途中参戦</span>' : ""}${me.alive ? "" : " たおれた"}</p>`;
     h += playersTableHtml();
     if (state.phase === "result" || state.phase === "finished") h += resultHtml();
     $("player-main").innerHTML = h;
@@ -257,31 +278,53 @@ function renderPlayerAction(me) {
   // battle
   if (!me.alive) { box.innerHTML = "<p class='myhp'>たおれてしまった…みんなを応援してね</p>"; return; }
   if (me.resting) { box.innerHTML = "<p class='myhp'>この回は1回やすみです</p>"; return; }
-  if (me.submitted) { box.innerHTML = "<p class='myhp'>送信ずみ！みんながそろうのを待ってね</p>"; return; }
   const noItems = state.enemy.special === "noItems" || state.enemy.special === "alpaca";
   const noBooster = noItems || state.enemy.special === "noBooster" || state.enemy.special === "kaiooga";
   let items = "";
   if (!noItems && me.potions > 0) items += `<button class="item-btn ${selItem === "potion" ? "selected" : ""}" onclick="pickItem('potion')">ポーション（残り${me.potions}）</button>`;
   if (!noBooster && me.boosters > 0) items += `<button class="item-btn ${selItem === "booster" ? "selected" : ""}" onclick="pickItem('booster')">ブースター（残り${me.boosters}）</button>`;
   if (selItem) items += `<button class="item-btn" onclick="pickItem(null)">アイテムなしに戻す</button>`;
+  // ポーション：回復する相手を大きなボタンで選ぶ（自分もOK）
+  let potionTarget = "";
+  if (selItem === "potion") {
+    const targets = state.players.filter(p => p.alive);
+    if (!selPotionTarget || !targets.some(p => p.id === selPotionTarget)) selPotionTarget = me.id;
+    potionTarget = `<p class="myhp">ポーションで回復する相手を選んでね</p><div class="targets">${targets.map(p => `<button class="target-btn ${selPotionTarget === p.id ? "selected" : ""}" onclick="pickPotionTarget('${p.id}')">${p.id === me.id ? "自分" : esc(p.name)}（${esc(p.charName)}）❤ ${p.hp}/${p.maxHP}</button>`).join("")}</div><p class="note">ポーションを使うターンは回復のみで、攻撃はしません。</p>`;
+  }
+  // 壁：守る味方を大きなボタンで選ぶ（カード全体がタップ可能）。本人も通常通り戦う。
   let wall = "";
   if (me.charId === "dwarf" && me.walls > 0 && !noItems) {
     const others = state.players.filter(p => p.id !== me.id && p.alive);
-    wall = `<label class="fld">壁（残り${me.walls}）：守る味方
-      <select class="wallsel" id="wall-sel" onchange="selWall=this.value||null"><option value="">使わない</option>${others.map(p => `<option value="${p.id}" ${selWall === p.id ? "selected" : ""}>${esc(p.name)}（${esc(p.charName)}）</option>`).join("")}</select></label>`;
+    wall = `<p class="myhp">壁（残り${me.walls}）：守る味方を選んでね</p><div class="targets">
+      <button class="target-btn ${!selWall ? "selected" : ""}" onclick="pickWall(null)">壁を使わない</button>
+      ${others.map(p => `<button class="target-btn ${selWall === p.id ? "selected" : ""}" onclick="pickWall('${p.id}')">${esc(p.name)}（${esc(p.charName)}）を守る ❤ ${p.hp}/${p.maxHP}</button>`).join("")}
+    </div><p class="note">壁を使っても、あなた自身はいつも通りじゃんけんで戦います（敵へのダメージも自分のダメージも通常通り）。そのうえで、選んだ味方がそのターンに受けるダメージを代わりに引き受けます。</p>`;
   }
   box.innerHTML = `
+    ${me.submitted ? `<p class="myhp">✅ 送信ずみ（ホストが締め切るまで変更できます）</p>` : ""}
     <p class="myhp">ターン${state.turn}：手を選んでね</p>
     <div class="hands" id="h1"></div>
     ${selItem === "booster" ? `<p class="myhp">ブースター2回目の手</p><div class="hands" id="h2"></div>` : ""}
     <div class="itemrow">${items}</div>
+    ${potionTarget}
     ${wall}
-    <button class="big wide" onclick="submitTurn()">送信！</button>`;
+    <button class="big wide" onclick="submitTurn()">${me.submitted ? "変更を送信" : "送信！"}</button>`;
   handButtonsHtml($("h1"), selHand, v => { selHand = v; renderPlayerAction(me); });
   if (selItem === "booster") handButtonsHtml($("h2"), selHand2, v => { selHand2 = v; renderPlayerAction(me); });
 }
 function pickItem(v) {
   selItem = v; if (v !== "booster") selHand2 = null;
+  if (v !== "potion") selPotionTarget = null;
+  const me = state.players.find(p => p.id === playerId);
+  renderPlayerAction(me);
+}
+function pickWall(v) {
+  selWall = v;
+  const me = state.players.find(p => p.id === playerId);
+  renderPlayerAction(me);
+}
+function pickPotionTarget(v) {
+  selPotionTarget = v;
   const me = state.players.find(p => p.id === playerId);
   renderPlayerAction(me);
 }
@@ -299,7 +342,99 @@ function startPoll() {
 }
 function stopPoll() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
 
+// ---------- BGM（Web Audio APIで生成するバトル風ループ曲） ----------
+const bgm = { ctx: null, master: null, timer: null, nextTime: 0, step: 0, playing: false,
+  enabled: (() => { try { return localStorage.getItem("tg-bgm") !== "off"; } catch { return true; } })() };
+const BGM_BPM = 132;
+const BGM_ROOTS = [55.00, 43.65, 65.41, 49.00];   // A1 / F1 / C2 / G1
+const BGM_CHORDS = [
+  [220.00, 261.63, 329.63],  // Am: A3 C4 E4
+  [174.61, 220.00, 261.63],  // F:  F3 A3 C4
+  [196.00, 261.63, 329.63],  // C:  G3 C4 E4
+  [196.00, 246.94, 293.66],  // G:  G3 B3 D4
+];
+function bgmBtnUpdate() { const b = $("bgm-btn"); if (b) b.textContent = bgm.enabled ? "🔊 BGM ON" : "🔇 BGM OFF"; }
+function bgmEnsureCtx() {
+  if (bgm.ctx) return true;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    bgm.ctx = new AC();
+    bgm.master = bgm.ctx.createGain();
+    bgm.master.gain.value = 0.14;
+    bgm.master.connect(bgm.ctx.destination);
+    return true;
+  } catch { return false; }
+}
+function bgmTone(freq, t, dur, type, vol, slideTo) {
+  const c = bgm.ctx, o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.01);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(bgm.master);
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function bgmNoise(t, dur, vol, freq) {
+  const c = bgm.ctx;
+  const len = Math.max(1, (dur * c.sampleRate) | 0);
+  const buf = c.createBuffer(1, len, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = c.createBufferSource(); src.buffer = buf;
+  const f = c.createBiquadFilter(); f.type = "highpass"; f.frequency.value = freq;
+  const g = c.createGain(); g.gain.value = vol;
+  src.connect(f); f.connect(g); g.connect(bgm.master);
+  src.start(t);
+}
+function bgmPlayStep(step, t) {
+  const bar = ((step / 8) | 0) % 4, s = step % 8;
+  const root = BGM_ROOTS[bar], chord = BGM_CHORDS[bar];
+  if (s % 2 === 0) bgmTone(120, t, 0.12, "sine", 0.9, 40);        // キック
+  if (s % 2 === 1) bgmNoise(t, 0.05, 0.10, 6000);                  // ハット
+  if (s === 2 || s === 6) bgmNoise(t, 0.12, 0.22, 1500);           // スネア
+  bgmTone(root, t, 0.2, "sawtooth", 0.30);                         // 駆動するベース
+  if (s === 7) bgmTone(root * 2, t, 0.18, "sawtooth", 0.20);
+  if (s % 2 === 0) bgmTone(chord[(step >> 1) % 3] * 2, t, 0.16, "square", 0.05); // リード（アルペジオ）
+}
+function bgmStart() {
+  if (bgm.playing || !bgm.enabled) return;
+  if (!bgmEnsureCtx()) return;
+  try {
+    if (bgm.ctx.state === "suspended") bgm.ctx.resume();
+    bgm.playing = true;
+    bgm.step = 0;
+    bgm.nextTime = bgm.ctx.currentTime + 0.06;
+    const stepDur = 60 / BGM_BPM / 2; // 8分音符
+    bgm.timer = setInterval(() => {
+      if (!bgm.playing) return;
+      try {
+        while (bgm.nextTime < bgm.ctx.currentTime + 0.25) {
+          bgmPlayStep(bgm.step, bgm.nextTime);
+          bgm.nextTime += stepDur;
+          bgm.step = (bgm.step + 1) % 32;
+        }
+      } catch { bgmStop(); }
+    }, 90);
+  } catch { /* 音が出せない環境では静かに失敗 */ }
+}
+function bgmStop() {
+  bgm.playing = false;
+  if (bgm.timer) { clearInterval(bgm.timer); bgm.timer = null; }
+  if (bgm.ctx) { try { bgm.ctx.suspend(); } catch {} }
+}
+function toggleBgm() {
+  bgm.enabled = !bgm.enabled;
+  try { localStorage.setItem("tg-bgm", bgm.enabled ? "on" : "off"); } catch {}
+  bgmBtnUpdate();
+  if (bgm.enabled) bgmStart(); else bgmStop();
+}
+// 自動再生制限対策：ユーザーの最初のタップ以降に再生開始
+window.addEventListener("pointerdown", () => { if (bgm.enabled && !bgm.playing) bgmStart(); });
+
 (async () => {
   META = await api("/api/meta");
+  bgmBtnUpdate();
   refreshResume();
 })();
