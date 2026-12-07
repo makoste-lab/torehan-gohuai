@@ -8,6 +8,7 @@ const crypto = require("crypto");
 const { ALLIES, ALLY_BY_ID, ENEMIES, HANDS, judge, baseHP, capsFor } = require("./data");
 
 const PORT = process.env.PORT || 3000;
+const MAX_TEAMS = 15; // 途中参戦を含めた参加人数の絶対上限
 const PUBLIC = path.join(__dirname, "public");
 const rooms = new Map();
 
@@ -28,24 +29,48 @@ function initialEnemyHP(enemy, teamCount) {
   return { hp: null, estimated: false }; // none / storm は開始時に決まる
 }
 
-function createRoom(enemyId, teamCount) {
-  const enemy = ENEMIES.find(e => e.id === enemyId);
-  if (!enemy) return null;
+// ステージの敵とHPをセットし、ステージごとの状態（ターン・特殊仕掛け等）をリセットする。
+// basisTeams: そのステージ開始時点の参加人数（敵HPの算出基準）。省略時は現在の参加人数。
+// プレイヤーのHP・アイテム残数はここでは触らない（ステージをまたいで継続）。
+function setupStage(room, idx, basisTeams) {
+  room.stageIndex = idx;
+  room.enemy = room.stageEnemies[idx];
+  const basis = basisTeams != null ? basisTeams : (room.players.length || room.teamCount);
+  const { hp, estimated } = initialEnemyHP(room.enemy, basis);
+  room.enemyHP = hp; room.enemyMaxHP = hp; room.hpEstimated = estimated;
+  room.scaledTeams = basis;
+  room.turn = 1;
+  room.openingBonus = 0; room.stormBodies = null; room.stormBodyHP = null;
+  room.representativeId = null; room.possessedId = null; room.pakkunTargetId = null;
+  room.submissions.clear(); room.lastResult = null; room.winner = null;
+  room.gacha = null;
+}
+
+function createRoom(enemyIds, teamCount) {
+  if (!Array.isArray(enemyIds) || !enemyIds.length) return null;
+  enemyIds = enemyIds.slice(0, 4);
+  const stageEnemies = enemyIds.map(id => ENEMIES.find(e => e.id === id));
+  if (stageEnemies.some(e => !e)) return null;
   teamCount = Math.max(1, Math.min(30, parseInt(teamCount, 10) || 9));
-  const { hp, estimated } = initialEnemyHP(enemy, teamCount);
   const room = {
     code: newCode(), hostToken: token(),
-    enemy, teamCount, caps: capsFor(teamCount),
-    phase: "lobby", // lobby | opening | battle | result | finished
+    enemy: stageEnemies[0], teamCount, scaledTeams: teamCount, caps: capsFor(teamCount),
+    stageCount: stageEnemies.length, stageEnemies, stageIndex: 0, gacha: null,
+    phase: "lobby", // lobby | opening | battle | result | gacha | finished
     turn: 1,
-    enemyHP: hp, enemyMaxHP: hp, hpEstimated: estimated,
+    enemyHP: null, enemyMaxHP: null, hpEstimated: false,
     openingBonus: 0, stormBodies: null, stormBodyHP: null,
     representativeId: null, possessedId: null, pakkunTargetId: null,
     players: [], submissions: new Map(), lastResult: null,
     winner: null, log: [],
     createdAt: Date.now(),
   };
-  room.log.push(`ルームを作成しました。敵：${enemy.name}／${teamCount}チーム`);
+  setupStage(room, 0, teamCount);
+  if (room.stageCount > 1) {
+    room.log.push(`ルームを作成しました。${room.stageCount}ステージ制／${teamCount}チーム。セットリスト：${stageEnemies.map((e, i) => `第${i + 1}ステージ ${e.name}`).join(" → ")}`);
+  } else {
+    room.log.push(`ルームを作成しました。敵：${room.enemy.name}／${teamCount}チーム`);
+  }
   rooms.set(room.code, room);
   return room;
 }
@@ -55,8 +80,16 @@ function publicState(room, viewer) {
   for (const p of room.players) counts[p.charName] = (counts[p.charName] || 0) + 1;
   return {
     code: room.code, phase: room.phase, turn: room.turn,
-    enemy: { id: room.enemy.id, name: room.enemy.name, img: room.enemy.img, note: room.enemy.note, special: room.enemy.special },
-    teamCount: room.teamCount, caps: room.caps, charCounts: counts,
+    enemy: { id: room.enemy.id, name: room.enemy.name, img: room.enemy.img, note: room.enemy.note, special: room.enemy.special, hpType: room.enemy.hpType },
+    stageCount: room.stageCount, stageIndex: room.stageIndex,
+    stageList: room.stageEnemies.map(e => ({ id: e.id, name: e.name, img: e.img })),
+    gacha: room.gacha ? {
+      results: room.gacha.results,
+      drawnCount: Object.keys(room.gacha.results).length,
+      totalCount: room.players.length,
+      pendingNames: room.players.filter(p => !room.gacha.results[p.id]).map(p => p.name),
+    } : null,
+    teamCount: room.teamCount, scaledTeams: room.scaledTeams, maxTeams: MAX_TEAMS, caps: room.caps, charCounts: counts,
     enemyHP: room.enemyHP, enemyMaxHP: room.enemyMaxHP, hpEstimated: room.hpEstimated,
     openingBonus: room.openingBonus, stormBodies: room.stormBodies, stormBodyHP: room.stormBodyHP,
     representativeId: room.representativeId, possessedId: room.possessedId, pakkunTargetId: room.pakkunTargetId,
@@ -73,7 +106,8 @@ function publicState(room, viewer) {
   };
 }
 
-function startBattle(room) {
+// そのステージの戦闘を開始する（特殊仕掛けの初期化を含む）
+function beginStageBattle(room) {
   // パックンフラワーの指定チームを決定
   if (room.enemy.special === "pakkun" && room.players.length) {
     const t = room.players[Math.floor(Math.random() * room.players.length)];
@@ -90,6 +124,12 @@ function startBattle(room) {
     room.phase = "battle"; room.turn = 1;
     pickPossessed(room);
   }
+}
+
+function startBattle(room) {
+  // ステージ制では第1ステージの敵HPも「開始時点の参加人数」で算出する（単発は従来通りチーム数設定のまま）
+  if (room.stageCount > 1) setupStage(room, 0);
+  beginStageBattle(room);
 }
 
 function pickPossessed(room) {
@@ -315,12 +355,52 @@ function resolveTurn(room) {
   for (const h of healEvents) {
     room.log.push(`ポーション：${h.fromName} が ${h.toName} を ${h.amount} 回復した`);
   }
-  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, victory, defeat };
+  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, victory, defeat, stageClear: false };
   room.log.push(`ターン${room.turn}：敵の手は ${enemyHand}。敵へのダメージ合計 ${totalEnemyDmg}${enemy.special === "nigedama" ? "" : `、敵HP ${room.enemyHP}`}`);
   room.submissions.clear();
-  if (victory) { room.phase = "finished"; room.winner = "players"; room.log.push("勝利！おめでとう！"); }
+  if (victory && room.stageCount > 1 && room.stageIndex < room.stageCount - 1) {
+    // ステージクリア（最終ステージ以外）→ ガチャタイムへ
+    room.lastResult.stageClear = true;
+    room.phase = "gacha"; room.gacha = { results: {} };
+    room.log.push(`第${room.stageIndex + 1}ステージ クリア！🎁 ガチャタイム：みんな自分のスマホでガチャを引いてね`);
+  }
+  else if (victory) { room.phase = "finished"; room.winner = "players"; room.log.push(room.stageCount > 1 ? "最終ステージ クリア！総合勝利！おめでとう！" : "勝利！おめでとう！"); }
   else if (defeat) { room.phase = "finished"; room.winner = "enemy"; room.log.push("全員たおれてしまった…"); }
   else room.phase = "result";
+}
+
+// ---------- ガチャ（ステージクリア報酬） ----------
+// 確率: ブースター20% / ポーション20% / 壁15% / 回復20%→20% / 回復30%→15% / 回復50%→10%
+const GACHA_TABLE = [
+  { type: "booster", label: "ブースター獲得", weight: 20 },
+  { type: "potion",  label: "ポーション獲得", weight: 20 },
+  { type: "wall",    label: "壁獲得",         weight: 15 },
+  { type: "heal",    label: "ライフ回復20%",  weight: 20, pct: 20 },
+  { type: "heal",    label: "ライフ回復30%",  weight: 15, pct: 30 },
+  { type: "heal",    label: "ライフ回復50%",  weight: 10, pct: 50 },
+];
+function drawGacha(room, player) {
+  let r = Math.random() * 100, pick = GACHA_TABLE[GACHA_TABLE.length - 1];
+  for (const g of GACHA_TABLE) { r -= g.weight; if (r < 0) { pick = g; break; } }
+  const wasDown = !player.alive;
+  const result = { type: pick.type, label: pick.label, amount: 0, revived: false };
+  if (pick.type === "booster") player.boosters += 1;
+  else if (pick.type === "potion") player.potions += 1;
+  else if (pick.type === "wall") player.walls += 1;
+  else if (pick.type === "heal") {
+    const before = player.hp;
+    player.hp = Math.min(player.maxHP, player.hp + Math.ceil(player.maxHP * pick.pct / 100));
+    result.amount = player.hp - before;
+  }
+  // たおれていたプレイヤー：回復を引けばその分で復活、アイテムを引けばHP1で復活
+  if (wasDown) {
+    if (pick.type === "heal") { if (player.hp > 0) { player.alive = true; result.revived = true; } }
+    else { player.hp = 1; player.alive = true; result.revived = true; }
+  }
+  player.resting = false;
+  room.gacha.results[player.id] = result;
+  room.log.push(`ガチャ：${player.name} は「${pick.label}」を引いた！${pick.type === "heal" && result.amount ? `（${result.amount} 回復）` : ""}${result.revived ? "（復活！）" : ""}`);
+  return result;
 }
 
 function itemsAllowed(room, item) {
@@ -354,9 +434,10 @@ const server = http.createServer(async (req, res) => {
     const body = req.method === "POST" ? await readBody(req) : {};
     // /api/meta
     if (parts[1] === "meta") return sendJSON(res, 200, { allies: ALLIES, enemies: ENEMIES });
-    // /api/rooms
+    // /api/rooms（enemyIds: ステージ制のセットリスト。enemyId 単体でも可＝単発）
     if (parts[1] === "rooms" && req.method === "POST" && parts.length === 2) {
-      const room = createRoom(body.enemyId, body.teamCount);
+      const enemyIds = Array.isArray(body.enemyIds) && body.enemyIds.length ? body.enemyIds : [body.enemyId];
+      const room = createRoom(enemyIds, body.teamCount);
       if (!room) return sendJSON(res, 400, { error: "敵が見つかりません" });
       return sendJSON(res, 200, { code: room.code, hostToken: room.hostToken, state: publicState(room) });
     }
@@ -369,13 +450,29 @@ const server = http.createServer(async (req, res) => {
     if (action === "state" && req.method === "GET") return sendJSON(res, 200, { state: publicState(room) });
     if (action === "join" && req.method === "POST") {
       if (room.phase === "finished") return sendJSON(res, 400, { error: "このルームは終了しました" });
+      if (room.phase === "gacha") return sendJSON(res, 400, { error: "ステージクリアのガチャ中です。次のステージが始まったら参戦できます" });
       const ch = ALLY_BY_ID[body.charId];
       if (!ch) return sendJSON(res, 400, { error: "キャラが見つかりません" });
-      const used = room.players.filter(p => p.charName === ch.name).length;
-      if (used >= (room.caps[ch.name] || 0)) return sendJSON(res, 400, { error: `${ch.name}の枠はもういっぱいです（${room.caps[ch.name]}枠）` });
-      if (room.players.length >= room.teamCount) return sendJSON(res, 400, { error: "チーム数がいっぱいです" });
-      // 途中参戦（バトル開始後）：初期HP = 本来の最大HP ×（敵の残りHP ÷ 敵の初期HP）、切り上げ・最低1
       const lateJoin = room.phase !== "lobby";
+      // ロビーでは設定チーム数が上限。バトル開始後は設定を超えて最大15チームまで途中参戦できる
+      const maxPlayers = lateJoin ? MAX_TEAMS : room.teamCount;
+      if (room.players.length >= maxPlayers) return sendJSON(res, 400, { error: lateJoin ? `参加人数が上限（${MAX_TEAMS}チーム）に達しています` : "チーム数がいっぱいです" });
+      // キャラ枠は「この参加で到達する人数」を基準に、既存の追加順で広げる
+      const slotBasis = Math.min(MAX_TEAMS, Math.max(room.teamCount, room.players.length + 1));
+      const caps = capsFor(slotBasis);
+      const used = room.players.filter(p => p.charName === ch.name).length;
+      if (used >= (caps[ch.name] || 0)) return sendJSON(res, 400, { error: `${ch.name}の枠はもういっぱいです（${caps[ch.name]}枠）` });
+      room.caps = caps;
+      // HP算出基準（scaledTeams）を超える途中参戦：1人ごとに敵HP（現在値・最大値の両方）へ規定HP表の差分を加える（baseタイプのみ。逃魂・ストームトルーパー・チーム数タイプは対象外）。単発では scaledTeams=設定チーム数、ステージ制では各ステージ開始時点の参加人数が基準。
+      if (lateJoin && room.players.length >= room.scaledTeams && room.enemy.hpType === "base" && room.enemyHP != null && room.enemyMaxHP != null) {
+        const from = room.scaledTeams;
+        const diff = baseHP(from + 1).hp - baseHP(from).hp;
+        room.enemyHP += diff; room.enemyMaxHP += diff;
+        room.scaledTeams = from + 1;
+        if (baseHP(from + 1).estimated) room.hpEstimated = true;
+        room.log.push(`途中参戦で味方が増えたため、敵のハートが +${diff} 上がった（敵HP ${room.enemyHP}/${room.enemyMaxHP}）`);
+      }
+      // 途中参戦（バトル開始後）：初期HP = 本来の最大HP ×（敵の残りHP ÷ 敵の初期HP）、切り上げ・最低1。スケーリングがある場合はスケーリング後の割合で計算
       let startHp = ch.hp;
       if (lateJoin && room.enemyHP != null && room.enemyMaxHP) {
         startHp = Math.max(1, Math.ceil(ch.hp * (room.enemyHP / room.enemyMaxHP)));
@@ -435,7 +532,7 @@ const server = http.createServer(async (req, res) => {
       if (item === "booster") player.boosters -= 1;
       let wallTargetId = null;
       if (body.wallTargetId) {
-        if (player.charId !== "dwarf") return sendJSON(res, 400, { error: "壁を使えるのはドワーフだけです" });
+        // 壁はドワーフのほか、ガチャで壁を獲得したキャラも使える（所持数が判定基準）
         if (!itemsAllowed(room, "wall")) return sendJSON(res, 400, { error: "この敵にはアイテムが使えません" });
         if (player.walls <= 0) return sendJSON(res, 400, { error: "壁はもうありません" });
         if (body.wallTargetId === player.id) return sendJSON(res, 400, { error: "自分の壁にはなれません" });
@@ -459,6 +556,23 @@ const server = http.createServer(async (req, res) => {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが進められます" });
       if (room.phase !== "result") return sendJSON(res, 400, { error: "次のターンへ進める状態ではありません" });
       room.turn += 1; room.phase = "battle"; pickPossessed(room);
+      return sendJSON(res, 200, { state: publicState(room) });
+    }
+    if (action === "gacha" && req.method === "POST") {
+      if (!player) return sendJSON(res, 403, { error: "プレイヤー確認ができません" });
+      if (room.phase !== "gacha" || !room.gacha) return sendJSON(res, 400, { error: "今はガチャを引けません" });
+      if (room.gacha.results[player.id]) return sendJSON(res, 400, { error: "ガチャはもう引きました" });
+      drawGacha(room, player);
+      return sendJSON(res, 200, { state: publicState(room) });
+    }
+    if (action === "next-stage" && req.method === "POST") {
+      if (!isHost) return sendJSON(res, 403, { error: "ホストだけが進められます" });
+      if (room.phase !== "gacha") return sendJSON(res, 400, { error: "次のステージへ進める状態ではありません" });
+      const pending = room.players.filter(p => !room.gacha.results[p.id]).map(p => p.name);
+      if (pending.length) room.log.push(`ガチャ未実施のまま進みます：${pending.join("、")}`);
+      setupStage(room, room.stageIndex + 1);
+      room.log.push(`第${room.stageIndex + 1}ステージ開始！敵：${room.enemy.name}`);
+      beginStageBattle(room);
       return sendJSON(res, 200, { state: publicState(room) });
     }
     if (action === "end" && req.method === "POST") {
