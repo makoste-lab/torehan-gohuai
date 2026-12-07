@@ -65,6 +65,7 @@ function publicState(room, viewer) {
       id: p.id, name: p.name, charId: p.charId, charName: p.charName,
       hp: p.hp, maxHP: p.maxHP, alive: p.alive, resting: p.resting,
       boosters: p.boosters, potions: p.potions, walls: p.walls,
+      lateJoin: !!p.lateJoin, joinedHp: p.joinedHp != null ? p.joinedHp : null,
       submitted: room.submissions.has(p.id),
     })),
     submittedCount: room.submissions.size,
@@ -178,6 +179,8 @@ function resolveTurn(room) {
       const outcome = judge(sub.hand, enemyHand);
       e.outcome = outcome;
       e.heal = outcome === "win" ? 4 : outcome === "draw" ? 2 : 1;
+      const t = room.players.find(x => x.id === (sub.potionTargetId || p.id)) || p;
+      e.healTargetId = t.id; e.healTargetName = t.name;
     } else if (sub.item === "booster") {
       const r1 = baseEffect(p, sub.hand, enemyHand, room);
       const r2 = baseEffect(p, sub.hand2 || sub.hand, enemyHand2, room);
@@ -216,6 +219,7 @@ function resolveTurn(room) {
 
   // 特殊攻撃（自分ダメージ追加）
   const waveEvents = [];
+  const beamEvents = [];
   for (const e of entries) {
     if (e.skipped) continue;
     const p = room.players.find(x => x.id === e.playerId);
@@ -226,7 +230,10 @@ function resolveTurn(room) {
       waveEvents.push({ playerId: p.id, name: p.name, waveDmg: e.waveDmg });
     }
     if (enemy.special === "mewtwo" && room.turn % 3 === 0 && e.outcome === "lose") {
-      e.selfDmg += 4; e.note = (e.note ? e.note + "／" : "") + "はかいこうせん！ -4";
+      e.beamDmg = 4;
+      e.selfDmg += e.beamDmg;
+      e.note = (e.note ? e.note + "／" : "") + `はかいこうせん！ 追加ダメージ ${e.beamDmg}`;
+      beamEvents.push({ playerId: p.id, name: p.name, beamDmg: e.beamDmg });
     }
     if (enemy.special === "hanako" && room.possessedId === p.id && e.enemyDmg > 0) {
       e.selfDmg += e.enemyDmg;
@@ -260,9 +267,18 @@ function resolveTurn(room) {
   }
 
   // HP反映
+  const healEvents = [];
   for (const e of entries) {
     const p = room.players.find(x => x.id === e.playerId);
-    if (e.heal) p.hp = Math.min(p.maxHP, p.hp + e.heal);
+    if (e.heal) {
+      // ポーションは選択した対象（自分または味方）を回復する
+      const t = room.players.find(x => x.id === (e.healTargetId || e.playerId)) || p;
+      const before = t.hp;
+      t.hp = Math.min(t.maxHP, t.hp + e.heal);
+      e.healApplied = t.hp - before;
+      if (t.hp > 0 && !t.alive) t.alive = true; // そのターンにたおれた味方がポーションで助かった場合
+      healEvents.push({ fromId: p.id, fromName: p.name, toId: t.id, toName: t.name, amount: e.healApplied });
+    }
     if (e.selfDmg) p.hp -= e.selfDmg;
     if (e.pakkun) p.hp = 0;
     if (p.hp <= 0) { p.hp = 0; p.alive = false; }
@@ -293,7 +309,13 @@ function resolveTurn(room) {
   if (waveEvents.length) {
     room.log.push(`ゲンシカイオーガの「こんげんのはどう」が発動！（${waveEvents.map(w => `${w.name} に +${w.waveDmg}`).join("、")}）`);
   }
-  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, victory, defeat };
+  if (beamEvents.length) {
+    room.log.push(`ミュウツーの「はかいこうせん」が発動！（${beamEvents.map(w => `${w.name} に追加ダメージ +${w.beamDmg}`).join("、")}）`);
+  }
+  for (const h of healEvents) {
+    room.log.push(`ポーション：${h.fromName} が ${h.toName} を ${h.amount} 回復した`);
+  }
+  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, victory, defeat };
   room.log.push(`ターン${room.turn}：敵の手は ${enemyHand}。敵へのダメージ合計 ${totalEnemyDmg}${enemy.special === "nigedama" ? "" : `、敵HP ${room.enemyHP}`}`);
   room.submissions.clear();
   if (victory) { room.phase = "finished"; room.winner = "players"; room.log.push("勝利！おめでとう！"); }
@@ -346,17 +368,26 @@ const server = http.createServer(async (req, res) => {
 
     if (action === "state" && req.method === "GET") return sendJSON(res, 200, { state: publicState(room) });
     if (action === "join" && req.method === "POST") {
-      if (room.phase !== "lobby") return sendJSON(res, 400, { error: "このルームはすでに始まっています" });
+      if (room.phase === "finished") return sendJSON(res, 400, { error: "このルームは終了しました" });
       const ch = ALLY_BY_ID[body.charId];
       if (!ch) return sendJSON(res, 400, { error: "キャラが見つかりません" });
       const used = room.players.filter(p => p.charName === ch.name).length;
       if (used >= (room.caps[ch.name] || 0)) return sendJSON(res, 400, { error: `${ch.name}の枠はもういっぱいです（${room.caps[ch.name]}枠）` });
       if (room.players.length >= room.teamCount) return sendJSON(res, 400, { error: "チーム数がいっぱいです" });
+      // 途中参戦（バトル開始後）：初期HP = 本来の最大HP ×（敵の残りHP ÷ 敵の初期HP）、切り上げ・最低1
+      const lateJoin = room.phase !== "lobby";
+      let startHp = ch.hp;
+      if (lateJoin && room.enemyHP != null && room.enemyMaxHP) {
+        startHp = Math.max(1, Math.ceil(ch.hp * (room.enemyHP / room.enemyMaxHP)));
+      }
       const p = { id: "p" + token().slice(0, 8), token: token(), name: String(body.name || "ななし").slice(0, 20),
-        charId: ch.id, charName: ch.name, hp: ch.hp, maxHP: ch.hp, alive: true, resting: false,
-        boosters: ch.boosters, potions: ch.potions, walls: ch.walls };
+        charId: ch.id, charName: ch.name, hp: startHp, maxHP: ch.hp, alive: true, resting: false,
+        boosters: ch.boosters, potions: ch.potions, walls: ch.walls,
+        lateJoin, joinedHp: startHp };
       room.players.push(p);
-      room.log.push(`${p.name}（${ch.name}）が参加しました`);
+      room.log.push(lateJoin
+        ? `${p.name}（${ch.name}）が途中参戦しました（ハート ${startHp}/${ch.hp} でスタート）`
+        : `${p.name}（${ch.name}）が参加しました`);
       return sendJSON(res, 200, { playerId: p.id, token: p.token, state: publicState(room) });
     }
     if (action === "start" && req.method === "POST") {
@@ -380,17 +411,28 @@ const server = http.createServer(async (req, res) => {
       if (player.resting) return sendJSON(res, 400, { error: "この回は1回やすみです" });
       if (!HANDS.includes(body.hand)) return sendJSON(res, 400, { error: "手を選んでください" });
       const item = body.item || null;
+      // 送信し直し（変更）の場合は、前回の送信で消費したアイテムをいったん戻してから数え直す
+      const prev = room.submissions.get(player.id);
+      const availPotions = player.potions + (prev && prev.item === "potion" ? 1 : 0);
+      const availBoosters = player.boosters + (prev && prev.item === "booster" ? 1 : 0);
+      let potionTargetId = null;
       if (item === "potion") {
         if (!itemsAllowed(room, "potion")) return sendJSON(res, 400, { error: "この敵にはアイテムが使えません" });
-        if (player.potions <= 0) return sendJSON(res, 400, { error: "ポーションがありません" });
-        player.potions -= 1;
+        if (availPotions <= 0) return sendJSON(res, 400, { error: "ポーションがありません" });
+        potionTargetId = body.potionTargetId || player.id;
+        const t = room.players.find(p => p.id === potionTargetId);
+        if (!t) return sendJSON(res, 400, { error: "回復する相手が見つかりません" });
+        if (!t.alive) return sendJSON(res, 400, { error: "たおれているプレイヤーは回復できません" });
       }
       if (item === "booster") {
         if (!itemsAllowed(room, "booster")) return sendJSON(res, 400, { error: "この敵にはブースターが使えません" });
-        if (player.boosters <= 0) return sendJSON(res, 400, { error: "ブースターがありません" });
+        if (availBoosters <= 0) return sendJSON(res, 400, { error: "ブースターがありません" });
         if (!HANDS.includes(body.hand2)) return sendJSON(res, 400, { error: "ブースターの2回目の手を選んでください" });
-        player.boosters -= 1;
       }
+      if (prev && prev.item === "potion") player.potions += 1;
+      if (prev && prev.item === "booster") player.boosters += 1;
+      if (item === "potion") player.potions -= 1;
+      if (item === "booster") player.boosters -= 1;
       let wallTargetId = null;
       if (body.wallTargetId) {
         if (player.charId !== "dwarf") return sendJSON(res, 400, { error: "壁を使えるのはドワーフだけです" });
@@ -401,7 +443,7 @@ const server = http.createServer(async (req, res) => {
         if (!t) return sendJSON(res, 400, { error: "守る相手が見つかりません" });
         wallTargetId = body.wallTargetId;
       }
-      room.submissions.set(player.id, { hand: body.hand, hand2: body.hand2 || null, item, wallTargetId });
+      room.submissions.set(player.id, { hand: body.hand, hand2: body.hand2 || null, item, wallTargetId, potionTargetId });
       // 全員そろったら自動で締め切り
       const active = room.players.filter(p => p.alive && !p.resting);
       if (active.every(p => room.submissions.has(p.id))) resolveTurn(room);
