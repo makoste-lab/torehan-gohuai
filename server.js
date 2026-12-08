@@ -330,7 +330,7 @@ function resolveTurn(room) {
       // ポーションは選択した対象（自分または味方）を回復する
       const t = room.players.find(x => x.id === (e.healTargetId || e.playerId)) || p;
       const before = t.hp;
-      t.hp = Math.min(t.maxHP, t.hp + e.heal);
+      t.hp = t.hp + e.heal; // ポーションはオーバーヒール可：最大HPを超えて回復できる
       e.healApplied = t.hp - before;
       if (t.hp > 0 && !t.alive) t.alive = true; // そのターンにたおれた味方がポーションで助かった場合
       healEvents.push({ fromId: p.id, fromName: p.name, toId: t.id, toName: t.name, amount: e.healApplied });
@@ -423,9 +423,14 @@ function drawGacha(room, player) {
   else if (pick.type === "potion") player.potions += 1;
   else if (pick.type === "wall") player.walls += 1;
   else if (pick.type === "heal") {
-    const before = player.hp;
-    player.hp = Math.min(player.maxHP, player.hp + Math.ceil(player.maxHP * pick.pct / 100));
-    result.amount = player.hp - before;
+    if (player.hp >= player.maxHP) {
+      // 最大HP以上（オーバーヒール状態を含む）のときはガチャ回復は無効
+      result.noEffect = true;
+    } else {
+      const before = player.hp;
+      player.hp = Math.min(player.maxHP, player.hp + Math.ceil(player.maxHP * pick.pct / 100));
+      result.amount = player.hp - before;
+    }
   }
   // たおれていたプレイヤー：回復を引けばその分で復活、アイテムを引けばHP1で復活
   if (wasDown) {
@@ -436,7 +441,7 @@ function drawGacha(room, player) {
   if (!room.gacha.results[player.id]) room.gacha.results[player.id] = [];
   room.gacha.results[player.id].push(result);
   const drawNo = room.gacha.results[player.id].length;
-  room.log.push(`ガチャ${room.gacha.drawsPerPlayer > 1 ? `（${drawNo}回目）` : ""}：${player.name} は「${pick.label}」を引いた！${pick.type === "heal" && result.amount ? `（${result.amount} 回復）` : ""}${result.revived ? "（復活！）" : ""}`);
+  room.log.push(`ガチャ${room.gacha.drawsPerPlayer > 1 ? `（${drawNo}回目）` : ""}：${player.name} は「${pick.label}」を引いた！${pick.type === "heal" && result.noEffect ? "（満タンで効果なし）" : pick.type === "heal" && result.amount ? `（${result.amount} 回復）` : ""}${result.revived ? "（復活！）" : ""}`);
   return result;
 }
 
