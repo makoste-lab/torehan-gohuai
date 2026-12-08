@@ -103,7 +103,7 @@ function showHostSetup() {
   sc.onchange = () => { renderStageSelectors(); updateHpPreview(); };
   renderStageSelectors();
   const sel = $("team-count"); sel.innerHTML = "";
-  for (let i = 1; i <= 15; i++) {
+  for (let i = 1; i <= 20; i++) {
     const o = document.createElement("option");
     o.value = i; o.textContent = i + "チーム" + (i === 9 ? "（基本マックス）" : "");
     if (i === 9) o.selected = true;
@@ -117,7 +117,7 @@ function updateHpPreview() {
   let base, estimated = false;
   if (table[n]) base = table[n];
   else if (n < 4) { base = n * 3; estimated = true; }
-  else { base = 45; let inc = 7; for (let t = 12; t <= n; t++) { base += inc; if ((t - 11) % 2 === 0) inc++; } estimated = true; }
+  else { base = 45 + (n - 11) * 5; estimated = true; }
   let hpText = `規定HP ${base}${estimated ? "（推定値）" : ""}`;
   const sc = stageCountSel();
   const mult = { 1: 1.0, 2: 0.9, 3: 0.8, 4: 0.7 }[sc] || 1.0;
@@ -183,18 +183,17 @@ function clientBaseHP(n) {
   const table = { 4: 12, 5: 15, 6: 19, 7: 23, 8: 28, 9: 33, 10: 39, 11: 45 };
   if (table[n] != null) return table[n];
   if (n < 4) return n * 3;
-  let hp = 45, inc = 7;
-  for (let t = 12; t <= n; t++) { hp += inc; if ((t - 11) % 2 === 0) inc++; }
-  return hp;
+  // 12チーム以降は伸びを緩やかにし、1チームごとに+5で固定
+  return 45 + (n - 11) * 5;
 }
 function showCharSelect() {
   show("view-char");
   const late = state.phase !== "lobby";
   const overCap = late && state.players.length >= state.teamCount;
-  const atMax = late && state.players.length >= (state.maxTeams || 15);
+  const atMax = late && state.players.length >= (state.maxTeams || 20);
   const lateNote = $("char-late");
   if (lateNote) lateNote.textContent = !late ? "" : atMax
-    ? "バトルは始まっていますが、参加人数が上限（15チーム）に達しているため、これ以上参戦できません。"
+    ? "バトルは始まっていますが、参加人数が上限（20チーム）に達しているため、これ以上参戦できません。"
     : overCap
       ? `バトルはもう始まっています。設定チーム数（${state.teamCount}チーム）を超えての途中参戦です。参戦すると味方が増える分、敵のハートも上がります（ハートは敵の残り具合に応じて、減った状態でスタートします）。`
       : "バトルはもう始まっています。途中参戦できます（ハートは敵の残り具合に応じて、減った状態でスタートします）。";
@@ -300,7 +299,7 @@ function enemyHtml() {
   }
   return `<div class="enemy-hero">${stageHtml}<h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
 }
-function gachaResultText(r) { return `🎁 ${esc(r.label)}${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}`; }
+function gachaResultText(r) { return `🎁 ${esc(r.label)}${r.noEffect ? "（満タンで効果なし）" : r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}`; }
 function gachaHtml() {
   if (state.phase !== "gacha" || !state.gacha) return "";
   const draws = state.gacha.drawsPerPlayer || 1;
@@ -415,7 +414,7 @@ function renderPlayerAction(me) {
   if (selItem === "potion") {
     const targets = state.players.filter(p => p.alive);
     if (!selPotionTarget || !targets.some(p => p.id === selPotionTarget)) selPotionTarget = me.id;
-    potionTarget = `<p class="myhp">ポーションで回復する相手を選んでね</p><div class="targets">${targets.map(p => `<button class="target-btn ${selPotionTarget === p.id ? "selected" : ""}" onclick="pickPotionTarget('${p.id}')">${p.id === me.id ? "自分" : esc(p.name)}（${esc(p.charName)}）❤ ${p.hp}/${p.maxHP}</button>`).join("")}</div><p class="note">ポーションを使うターンは回復のみで、攻撃はしません。</p>`;
+    potionTarget = `<p class="myhp">ポーションで回復する相手を選んでね</p><div class="targets">${targets.map(p => `<button class="target-btn ${selPotionTarget === p.id ? "selected" : ""}" onclick="pickPotionTarget('${p.id}')">${p.id === me.id ? "自分" : esc(p.name)}（${esc(p.charName)}）❤ ${p.hp}/${p.maxHP}</button>`).join("")}</div><p class="note">ポーションを使うターンは回復のみで、攻撃はしません。回復は最大HPを超えてもOKです（オーバーヒール可）。</p>`;
   }
   // 壁：守る味方を大きなボタンで選ぶ（カード全体がタップ可能）。本人も通常通り戦う。
   // ドワーフのほか、ガチャで壁を獲得したキャラも使える（所持数が判定基準）。
