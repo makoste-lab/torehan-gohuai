@@ -8,7 +8,7 @@ const crypto = require("crypto");
 const { ALLIES, ALLY_BY_ID, ENEMIES, HANDS, judge, baseHP, capsFor } = require("./data");
 
 const PORT = process.env.PORT || 3000;
-const MAX_TEAMS = 15; // 途中参戦を含めた参加人数の絶対上限
+const MAX_TEAMS = 20; // 途中参戦を含めた参加人数の絶対上限
 const PUBLIC = path.join(__dirname, "public");
 const rooms = new Map();
 
@@ -57,7 +57,7 @@ function createRoom(enemyIds, teamCount) {
   enemyIds = enemyIds.slice(0, 4);
   const stageEnemies = enemyIds.map(id => ENEMIES.find(e => e.id === id));
   if (stageEnemies.some(e => !e)) return null;
-  teamCount = Math.max(1, Math.min(30, parseInt(teamCount, 10) || 9));
+  teamCount = Math.max(1, Math.min(MAX_TEAMS, parseInt(teamCount, 10) || 9));
   const room = {
     code: newCode(), hostToken: token(),
     enemy: stageEnemies[0], teamCount, scaledTeams: teamCount, caps: capsFor(teamCount),
@@ -491,7 +491,7 @@ const server = http.createServer(async (req, res) => {
       const ch = ALLY_BY_ID[body.charId];
       if (!ch) return sendJSON(res, 400, { error: "キャラが見つかりません" });
       const lateJoin = room.phase !== "lobby";
-      // ロビーでは設定チーム数が上限。バトル開始後は設定を超えて最大15チームまで途中参戦できる
+      // ロビーでは設定チーム数が上限。バトル開始後は設定を超えて最大20チームまで途中参戦できる
       const maxPlayers = lateJoin ? MAX_TEAMS : room.teamCount;
       if (room.players.length >= maxPlayers) return sendJSON(res, 400, { error: lateJoin ? `参加人数が上限（${MAX_TEAMS}チーム）に達しています` : "チーム数がいっぱいです" });
       // キャラ枠は「この参加で到達する人数」を基準に、既存の追加順で広げる

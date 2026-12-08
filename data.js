@@ -28,20 +28,14 @@ const ALLIES = [
 const ALLY_BY_ID = Object.fromEntries(ALLIES.map(a => [a.id, a]));
 const ALLY_BY_NAME = Object.fromEntries(ALLIES.map(a => [a.name, a]));
 
-// 規定HP表（チーム数 → 敵の規定ハート）。表にある値が確定値。
+// 規定HP表（チーム数 → 敵の規定ハート）。11チームまでの表にある値が確定値。
 const BASE_HP_TABLE = { 4: 12, 5: 15, 6: 19, 7: 23, 8: 28, 9: 33, 10: 39, 11: 45 };
-// 表の外（1〜3、12以上）は増分パターンからの推定値。
+// 表の外（1〜3、12以上）は推定値。12以上は伸びを緩やかにするため、1チームごとに+5で固定する。
 function baseHP(teamCount) {
   if (BASE_HP_TABLE[teamCount] != null) return { hp: BASE_HP_TABLE[teamCount], estimated: false };
   if (teamCount < 4) return { hp: teamCount * 3, estimated: true }; // 1:3,2:6,3:9（推定）
-  // 12以上: 増分 +7,+7,+8,+8,+9,+9…（2回ごとに増分の組が+1）
-  let hp = 45, inc = 7;
-  for (let t = 12; t <= teamCount; t++) {
-    hp += inc;
-    if ((t - 11) % 2 === 0) inc += 1; // 12,13で+7 → 次は+8…
-    if (t === teamCount) return { hp, estimated: true };
-  }
-  return { hp, estimated: true };
+  // 12以上: 45 + (チーム数 - 11) × 5（12:50, 13:55, …, 20:90）
+  return { hp: 45 + (teamCount - 11) * 5, estimated: true };
 }
 
 // キャラ枠キャップ。基本枠（合計12）。12枠を超える分は拡張順に+1ずつ循環。
