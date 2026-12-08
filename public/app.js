@@ -63,6 +63,13 @@ function renderStageSelectors() {
     const lab = document.createElement("label");
     lab.className = "fld";
     lab.innerHTML = `第${i + 1}ステージの敵`;
+    const row = document.createElement("div");
+    row.className = "stage-row";
+    const thumb = document.createElement("img");
+    thumb.className = "stage-thumb";
+    thumb.alt = "";
+    const cur = META.enemies.find(e => e.id === stageSelections[i]);
+    if (cur) thumb.src = cur.img;
     const s = document.createElement("select");
     for (const e of META.enemies) {
       const o = document.createElement("option");
@@ -70,8 +77,15 @@ function renderStageSelectors() {
       if (stageSelections[i] === e.id) o.selected = true;
       s.appendChild(o);
     }
-    s.onchange = () => { stageSelections[i] = s.value; updateHpPreview(); };
-    lab.appendChild(s);
+    s.onchange = () => {
+      stageSelections[i] = s.value;
+      const en = META.enemies.find(e => e.id === s.value);
+      if (en) thumb.src = en.img;
+      updateHpPreview();
+    };
+    row.appendChild(thumb);
+    row.appendChild(s);
+    lab.appendChild(row);
     box.appendChild(lab);
   }
 }

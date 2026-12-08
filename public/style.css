@@ -71,3 +71,6 @@ select.wallsel { padding: 10px; border-radius: 10px; font-size: 1rem; width: 100
 .stage-chip.now { background: rgba(76,201,240,.35); border: 2px solid #4cc9f0; font-weight: bold; }
 .stage-chip.done { opacity: .55; text-decoration: line-through; }
 #stage-selects .fld { margin-bottom: 8px; }
+.stage-row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.stage-row select { flex: 1 1 auto; width: auto; margin-top: 0; min-width: 0; }
+.stage-thumb { width: 48px; height: 48px; flex: 0 0 auto; object-fit: cover; border-radius: 10px; background: rgba(255,255,255,.1); border: 2px solid rgba(255,255,255,.3); }
