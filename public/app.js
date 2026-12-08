@@ -100,18 +100,25 @@ function showHostSetup() {
 function updateHpPreview() {
   const n = parseInt($("team-count").value, 10);
   const table = { 4: 12, 5: 15, 6: 19, 7: 23, 8: 28, 9: 33, 10: 39, 11: 45 };
-  let hpText;
-  if (table[n]) hpText = `規定HP ${table[n]}`;
-  else if (n < 4) hpText = `規定HP ${n * 3}（推定値）`;
-  else { let hp = 45, inc = 7; for (let t = 12; t <= n; t++) { hp += inc; if ((t - 11) % 2 === 0) inc++; } hpText = `規定HP ${hp}（推定値）`; }
+  let base, estimated = false;
+  if (table[n]) base = table[n];
+  else if (n < 4) { base = n * 3; estimated = true; }
+  else { base = 45; let inc = 7; for (let t = 12; t <= n; t++) { base += inc; if ((t - 11) % 2 === 0) inc++; } estimated = true; }
+  let hpText = `規定HP ${base}${estimated ? "（推定値）" : ""}`;
+  const sc = stageCountSel();
+  const mult = { 1: 1.0, 2: 0.9, 3: 0.8, 4: 0.7 }[sc] || 1.0;
   const e = META.enemies.find(x => x.id === firstStageEnemyId());
   if (e) {
-    if (e.hpType === "base") hpText += ` ＋ 修正${e.modifier} ＝ 敵HP ${parseInt(hpText.match(/\d+/)[0], 10) + e.modifier}`;
+    if (e.hpType === "base") {
+      const raw = base + e.modifier;
+      if (sc > 1) hpText += ` ＋ 修正${e.modifier} ＝ ${raw} → ${sc}ステージ補正 ×${mult} ＝ 敵HP ${Math.max(1, Math.round(raw * mult))}`;
+      else hpText += ` ＋ 修正${e.modifier} ＝ 敵HP ${raw}`;
+    }
     if (e.hpType === "teams") hpText = `敵HP ＝ チーム数（${n}）`;
     if (e.hpType === "none") hpText = "HPなし（逃魂ルール）";
     if (e.hpType === "storm") hpText = "HPは開始前のじゃんけんで決まります";
   }
-  if (stageCountSel() > 1) hpText += `（第1ステージの目安。各ステージの敵HPは、そのステージ開始時点の参加人数で決まります）`;
+  if (sc > 1) hpText += `（第1ステージの目安。各ステージの敵HPは、そのステージ開始時点の参加人数で決まります）`;
   $("hp-preview").textContent = hpText;
   const caps = { "せんし": 3, "プリンセス": 3, "ドワーフ": 2, "エスパー": 1, "にんじゃ": 1, "ぶどうか": 1, "まほうつかい": 1 };
   const order = ["せんし", "プリンセス", "ドワーフ", "ぶどうか", "にんじゃ", "せんし", "プリンセス", "まほうつかい", "エスパー"];
@@ -279,13 +286,19 @@ function enemyHtml() {
   }
   return `<div class="enemy-hero">${stageHtml}<h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
 }
+function gachaResultText(r) { return `🎁 ${esc(r.label)}${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}`; }
 function gachaHtml() {
   if (state.phase !== "gacha" || !state.gacha) return "";
+  const draws = state.gacha.drawsPerPlayer || 1;
   const rows = state.players.map(p => {
-    const r = state.gacha.results[p.id];
-    return `<div class="result-entry"><b>${esc(p.name)}</b>（${esc(p.charName)}）：${r ? `🎁 ${esc(r.label)}${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}` : "まだ引いていません"}</div>`;
+    const arr = state.gacha.results[p.id] || [];
+    const left = draws - arr.length;
+    const txt = arr.length
+      ? arr.map(gachaResultText).join(" ／ ") + (left > 0 ? `（あと${left}回引けます）` : "")
+      : "まだ引いていません";
+    return `<div class="result-entry"><b>${esc(p.name)}</b>（${esc(p.charName)}）：${txt}</div>`;
   }).join("");
-  return `<div class="banner win">🎉 第${state.stageIndex + 1}ステージ クリア！</div><p class="myhp">ガチャ結果（${state.gacha.drawnCount}/${state.gacha.totalCount}人）</p>${rows}`;
+  return `<div class="banner win">🎉 第${state.stageIndex + 1}ステージ クリア！</div><p class="myhp">ガチャ結果（${state.gacha.drawnCount}/${state.gacha.totalCount}人 完了${draws > 1 ? `・1人${draws}回まで` : ""}）</p>${rows}`;
 }
 function playersTableHtml() {
   let rows = state.players.map(p => `<tr class="${p.alive ? "" : "dead"}"><td>${esc(p.name)}${p.lateJoin ? ' <span class="late">途中参戦</span>' : ""}</td><td>${esc(p.charName)}</td><td>❤ ${p.hp}/${p.maxHP}</td><td>${p.alive ? (p.resting ? "やすみ中" : (p.submitted ? "送信ずみ ✅" : "考え中…")) : "たおれた"}</td><td>${p.boosters ? `ブースター${p.boosters} ` : ""}${p.potions ? `ポーション${p.potions} ` : ""}${p.walls ? `壁${p.walls}` : ""}</td></tr>`).join("");
@@ -361,11 +374,14 @@ function renderPlayerAction(me) {
   }
   if (state.phase === "result") { box.innerHTML = "<p class='myhp'>次のターンを待ってね</p>"; return; }
   if (state.phase === "gacha") {
-    const r = state.gacha && state.gacha.results[me.id];
-    if (r) {
-      box.innerHTML = `<p class="myhp">🎁 あなたのガチャ結果：「${esc(r.label)}」${r.amount ? `（${r.amount}回復）` : ""}${r.revived ? "・復活！" : ""}</p><p class='myhp'>ホストが次のステージを始めるのを待ってね</p>`;
+    const draws = (state.gacha && state.gacha.drawsPerPlayer) || 1;
+    const arr = (state.gacha && state.gacha.results[me.id]) || [];
+    const left = draws - arr.length;
+    const drawnHtml = arr.length ? `<p class="myhp">あなたのガチャ結果：${arr.map(gachaResultText).join(" ／ ")}</p>` : "";
+    if (left <= 0) {
+      box.innerHTML = `${drawnHtml}<p class='myhp'>ホストが次のステージを始めるのを待ってね</p>`;
     } else {
-      box.innerHTML = `<p class="myhp">ステージクリア！🎁 ガチャを1回引けます${me.alive ? "" : "（たおれていても引けます。回復かアイテムで復活！）"}</p><button class="big wide" onclick="drawGacha()">🎁 ガチャを引く！</button>`;
+      box.innerHTML = `${drawnHtml}<p class="myhp">ステージクリア！🎁 ガチャをあと${left}回引けます${me.alive ? "" : "（たおれていても引けます。回復かアイテムで復活！）"}</p><button class="big wide" onclick="drawGacha()">🎁 ガチャを引く！（あと${left}回）</button>`;
     }
     return;
   }
