@@ -20,10 +20,16 @@ const newCode = () => {
 };
 const randHand = () => HANDS[Math.floor(Math.random() * HANDS.length)];
 
-function initialEnemyHP(enemy, teamCount) {
+// ステージ数による敵HP補正：ステージが多いほど敵を少し弱める（単発は補正なし）。
+// 最終値（規定HP＋敵ごとの修正）にかけて四捨五入・最低1。チーム数制／HPなし／体数制は対象外。
+const STAGE_HP_MULT = { 1: 1.0, 2: 0.9, 3: 0.8, 4: 0.7 };
+const stageHpMult = n => (STAGE_HP_MULT[n] != null ? STAGE_HP_MULT[n] : 1.0);
+
+function initialEnemyHP(enemy, teamCount, stageCount) {
   if (enemy.hpType === "base") {
     const b = baseHP(teamCount);
-    return { hp: b.hp + enemy.modifier, estimated: b.estimated };
+    const hp = Math.max(1, Math.round((b.hp + enemy.modifier) * stageHpMult(stageCount)));
+    return { hp, estimated: b.estimated };
   }
   if (enemy.hpType === "teams") return { hp: teamCount, estimated: false };
   return { hp: null, estimated: false }; // none / storm は開始時に決まる
@@ -36,7 +42,7 @@ function setupStage(room, idx, basisTeams) {
   room.stageIndex = idx;
   room.enemy = room.stageEnemies[idx];
   const basis = basisTeams != null ? basisTeams : (room.players.length || room.teamCount);
-  const { hp, estimated } = initialEnemyHP(room.enemy, basis);
+  const { hp, estimated } = initialEnemyHP(room.enemy, basis, room.stageCount);
   room.enemyHP = hp; room.enemyMaxHP = hp; room.hpEstimated = estimated;
   room.scaledTeams = basis;
   room.turn = 1;
@@ -81,13 +87,14 @@ function publicState(room, viewer) {
   return {
     code: room.code, phase: room.phase, turn: room.turn,
     enemy: { id: room.enemy.id, name: room.enemy.name, img: room.enemy.img, note: room.enemy.note, special: room.enemy.special, hpType: room.enemy.hpType },
-    stageCount: room.stageCount, stageIndex: room.stageIndex,
+    stageCount: room.stageCount, stageIndex: room.stageIndex, stageHpMult: stageHpMult(room.stageCount),
     stageList: room.stageEnemies.map(e => ({ id: e.id, name: e.name, img: e.img })),
     gacha: room.gacha ? {
       results: room.gacha.results,
-      drawnCount: Object.keys(room.gacha.results).length,
+      drawsPerPlayer: room.gacha.drawsPerPlayer,
+      drawnCount: room.players.filter(p => gachaDrawsLeft(room, p) <= 0).length,
       totalCount: room.players.length,
-      pendingNames: room.players.filter(p => !room.gacha.results[p.id]).map(p => p.name),
+      pendingNames: room.players.filter(p => gachaDrawsLeft(room, p) > 0).map(p => p.name),
     } : null,
     teamCount: room.teamCount, scaledTeams: room.scaledTeams, maxTeams: MAX_TEAMS, caps: room.caps, charCounts: counts,
     enemyHP: room.enemyHP, enemyMaxHP: room.enemyMaxHP, hpEstimated: room.hpEstimated,
@@ -370,8 +377,8 @@ function resolveTurn(room) {
   if (victory && room.stageCount > 1 && room.stageIndex < room.stageCount - 1) {
     // ステージクリア（最終ステージ以外）→ ガチャタイムへ
     room.lastResult.stageClear = true;
-    room.phase = "gacha"; room.gacha = { results: {} };
-    room.log.push(`第${room.stageIndex + 1}ステージ クリア！🎁 ガチャタイム：みんな自分のスマホでガチャを引いてね`);
+    room.phase = "gacha"; room.gacha = { results: {}, drawsPerPlayer: gachaDrawsFor(room.stageCount) };
+    room.log.push(`第${room.stageIndex + 1}ステージ クリア！🎁 ガチャタイム：みんな自分のスマホでガチャを引いてね${room.gacha.drawsPerPlayer > 1 ? `（1人${room.gacha.drawsPerPlayer}回まで引けます）` : ""}`);
   }
   else if (victory) { room.phase = "finished"; room.winner = "players"; room.log.push(room.stageCount > 1 ? "最終ステージ クリア！総合勝利！おめでとう！" : "勝利！おめでとう！"); }
   else if (defeat) { room.phase = "finished"; room.winner = "enemy"; room.log.push("全員たおれてしまった…"); }
@@ -379,7 +386,10 @@ function resolveTurn(room) {
 }
 
 // ---------- ガチャ（ステージクリア報酬） ----------
-// 確率: ブースター20% / ポーション20% / 壁15% / 回復20%→20% / 回復30%→15% / 回復50%→10%
+// 回数（ステージクリアごと・最終ステージを除く）: 2ステージ=1回 / 3ステージ=1回 / 4ステージ=2回
+function gachaDrawsFor(stageCount) { return stageCount >= 4 ? 2 : 1; }
+// 確率テーブル: 2ステージは従来通り。3・4ステージは回復の良い目が出やすくした強化テーブル。
+// 従来: ブースター20% / ポーション20% / 壁15% / 回復20%→20% / 回復30%→15% / 回復50%→10%
 const GACHA_TABLE = [
   { type: "booster", label: "ブースター獲得", weight: 20 },
   { type: "potion",  label: "ポーション獲得", weight: 20 },
@@ -388,9 +398,25 @@ const GACHA_TABLE = [
   { type: "heal",    label: "ライフ回復30%",  weight: 15, pct: 30 },
   { type: "heal",    label: "ライフ回復50%",  weight: 10, pct: 50 },
 ];
+// 強化（3・4ステージ）: ブースター20% / ポーション20% / 壁15% / 回復20%→10% / 回復30%→15% / 回復50%→20%
+const GACHA_TABLE_STRONG = [
+  { type: "booster", label: "ブースター獲得", weight: 20 },
+  { type: "potion",  label: "ポーション獲得", weight: 20 },
+  { type: "wall",    label: "壁獲得",         weight: 15 },
+  { type: "heal",    label: "ライフ回復20%",  weight: 10, pct: 20 },
+  { type: "heal",    label: "ライフ回復30%",  weight: 15, pct: 30 },
+  { type: "heal",    label: "ライフ回復50%",  weight: 20, pct: 50 },
+];
+function gachaTableFor(stageCount) { return stageCount >= 3 ? GACHA_TABLE_STRONG : GACHA_TABLE; }
+// そのプレイヤーがあと何回引けるか
+function gachaDrawsLeft(room, player) {
+  if (!room.gacha) return 0;
+  return room.gacha.drawsPerPlayer - (room.gacha.results[player.id] || []).length;
+}
 function drawGacha(room, player) {
-  let r = Math.random() * 100, pick = GACHA_TABLE[GACHA_TABLE.length - 1];
-  for (const g of GACHA_TABLE) { r -= g.weight; if (r < 0) { pick = g; break; } }
+  const table = gachaTableFor(room.stageCount);
+  let r = Math.random() * 100, pick = table[table.length - 1];
+  for (const g of table) { r -= g.weight; if (r < 0) { pick = g; break; } }
   const wasDown = !player.alive;
   const result = { type: pick.type, label: pick.label, amount: 0, revived: false };
   if (pick.type === "booster") player.boosters += 1;
@@ -407,8 +433,10 @@ function drawGacha(room, player) {
     else { player.hp = 1; player.alive = true; result.revived = true; }
   }
   player.resting = false;
-  room.gacha.results[player.id] = result;
-  room.log.push(`ガチャ：${player.name} は「${pick.label}」を引いた！${pick.type === "heal" && result.amount ? `（${result.amount} 回復）` : ""}${result.revived ? "（復活！）" : ""}`);
+  if (!room.gacha.results[player.id]) room.gacha.results[player.id] = [];
+  room.gacha.results[player.id].push(result);
+  const drawNo = room.gacha.results[player.id].length;
+  room.log.push(`ガチャ${room.gacha.drawsPerPlayer > 1 ? `（${drawNo}回目）` : ""}：${player.name} は「${pick.label}」を引いた！${pick.type === "heal" && result.amount ? `（${result.amount} 回復）` : ""}${result.revived ? "（復活！）" : ""}`);
   return result;
 }
 
@@ -570,14 +598,14 @@ const server = http.createServer(async (req, res) => {
     if (action === "gacha" && req.method === "POST") {
       if (!player) return sendJSON(res, 403, { error: "プレイヤー確認ができません" });
       if (room.phase !== "gacha" || !room.gacha) return sendJSON(res, 400, { error: "今はガチャを引けません" });
-      if (room.gacha.results[player.id]) return sendJSON(res, 400, { error: "ガチャはもう引きました" });
+      if (gachaDrawsLeft(room, player) <= 0) return sendJSON(res, 400, { error: "ガチャはもう引きました" });
       drawGacha(room, player);
       return sendJSON(res, 200, { state: publicState(room) });
     }
     if (action === "next-stage" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが進められます" });
       if (room.phase !== "gacha") return sendJSON(res, 400, { error: "次のステージへ進める状態ではありません" });
-      const pending = room.players.filter(p => !room.gacha.results[p.id]).map(p => p.name);
+      const pending = room.players.filter(p => gachaDrawsLeft(room, p) > 0).map(p => p.name);
       if (pending.length) room.log.push(`ガチャ未実施のまま進みます：${pending.join("、")}`);
       setupStage(room, room.stageIndex + 1);
       room.log.push(`第${room.stageIndex + 1}ステージ開始！敵：${room.enemy.name}`);
