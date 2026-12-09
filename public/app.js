@@ -10,6 +10,14 @@ let selHand = null, selHand2 = null, selItem = null, selWall = null, selPotionTa
 let pollTimer = null;
 let lastPhaseTurn = "";
 
+// ---------- 結果発表の演出（敵の手ポップ＋HPゲージ） ----------
+const HAND_IMG = { "グー": "/img/hands/rock.webp", "チョキ": "/img/hands/scissors.webp", "パー": "/img/hands/paper.webp" };
+let lastRevealKey = "";        // 手ポップを出した結果のキー（同じ結果で二重に出さない）
+let revealTimer1 = null, revealTimer2 = null, shakeTimer = null;
+let hpShownKey = null, hpShownHp = null;  // 画面に表示済みの敵HP（ゲージのアニメ開始点）
+let hpAnimToPct = null;        // ゲージをアニメーションさせる先の幅（%）。nullならアニメなし
+let hpPopDelay = 0;            // 手ポップに続けてゲージを動かすための遅延（ms）
+
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -277,8 +285,18 @@ function enemyHtml() {
   const e = state.enemy;
   let hpHtml = "";
   if (state.enemyHP != null) {
-    const pct = state.enemyMaxHP ? Math.max(0, state.enemyHP / state.enemyMaxHP * 100) : 0;
-    hpHtml = `<div class="hpbar"><div style="width:${pct}%"></div><span>ハート ${state.enemyHP} / ${state.enemyMaxHP}${state.hpEstimated ? "（規定HPは推定値）" : ""}</span></div>`;
+    // ゲージ演出：前回表示したHPから現在HPへスーッと動かす。開始点は表示済みHPを覚えておいて使う
+    const hpKey = state.code + ":" + (state.stageIndex || 0);
+    let fromHp = state.enemyHP;
+    if (hpShownKey === hpKey && hpShownHp != null) fromHp = hpShownHp;
+    hpShownKey = hpKey; hpShownHp = state.enemyHP;
+    const max = state.enemyMaxHP || 0;
+    const pctOf = v => max ? Math.min(100, Math.max(0, v / max * 100)) : 0;
+    const fromPct = pctOf(fromHp), toPct = pctOf(state.enemyHP);
+    hpAnimToPct = fromPct !== toPct ? toPct : null;
+    const diff = state.enemyHP - fromHp;
+    const pop = diff !== 0 ? `<span class="hp-pop ${diff < 0 ? "dmg" : "heal"}" style="animation-delay:${hpPopDelay}ms">${diff < 0 ? diff : "+" + diff}</span>` : "";
+    hpHtml = `<div class="hpbar-wrap"><div class="hpbar"><div class="hpfill" style="width:${fromPct}%"></div><span>ハート ${state.enemyHP} / ${state.enemyMaxHP}${state.hpEstimated ? "（規定HPは推定値）" : ""}</span></div>${pop}</div>`;
   } else if (e.special === "nigedama") {
     hpHtml = `<p class="myhp">ターン${state.turn}：あと負けてもいいチーム数 ${state.nigedamaAllowance}（全チーム負けなしで勝利）</p>`;
   }
@@ -355,6 +373,14 @@ function render() {
   const key = state.phase + ":" + (state.stageIndex || 0) + ":" + state.turn + ":" + state.players.length;
   // フェーズ／ターンが変わったら入力選択をリセット
   if (key !== lastPhaseTurn) { selHand = selHand2 = selItem = selWall = selPotionTarget = null; }
+  // 結果発表の演出：新しいターン結果が来たら、敵の手ポップを1回だけ出す（ゲージは少し遅れて動かす）
+  let reveal = null;
+  const r0 = state.lastResult;
+  if (r0 && !r0.opening && r0.enemyHand && (state.phase === "result" || state.phase === "finished" || state.phase === "gacha")) {
+    const rk = state.code + ":" + (state.stageIndex || 0) + ":" + r0.turn;
+    if (rk !== lastRevealKey) { lastRevealKey = rk; reveal = r0; }
+  }
+  hpPopDelay = reveal ? 550 : 0;
   if (role === "host") {
     $("host-code").textContent = state.code;
     $("host-main").innerHTML = enemyHtml() + playersTableHtml() + (state.phase === "result" || state.phase === "finished" ? resultHtml() : "") + gachaHtml();
@@ -380,6 +406,8 @@ function render() {
     $("player-log").innerHTML = logHtml();
     renderPlayerAction(me);
   }
+  if (reveal) playHandReveal(reveal.enemyHand, reveal.enemyHand2);
+  playHpAnim();
   lastPhaseTurn = key;
 }
 function renderPlayerAction(me) {
@@ -465,6 +493,45 @@ function pickPotionTarget(v) {
   selPotionTarget = v;
   const me = state.players.find(p => p.id === playerId);
   renderPlayerAction(me);
+}
+
+// ---------- 結果発表の演出の再生 ----------
+function playHandReveal(hand, hand2) {
+  const box = $("hand-reveal"), im1 = $("hr-hand1"), im2 = $("hr-hand2"), lab = $("hr-label");
+  if (!box || !im1 || !HAND_IMG[hand]) return;
+  if (revealTimer1) clearTimeout(revealTimer1);
+  if (revealTimer2) clearTimeout(revealTimer2);
+  if (shakeTimer) clearTimeout(shakeTimer);
+  im1.src = HAND_IMG[hand];
+  if (hand2 && HAND_IMG[hand2]) { im2.src = HAND_IMG[hand2]; im2.classList.remove("hidden"); }
+  else im2.classList.add("hidden");
+  lab.textContent = hand2 ? `敵の手は ${hand} ＋ ${hand2}！` : `敵の手は ${hand}！`;
+  box.classList.remove("hidden", "out");
+  // 表示中にもう一度呼ばれてもアニメーションが最初から再生されるようにする
+  for (const el of [im1, im2, lab, box.querySelector(".hr-inner")]) {
+    if (!el) continue;
+    el.style.animation = "none"; void el.offsetWidth; el.style.animation = "";
+  }
+  // 軽い画面シェイクで勢いを付ける
+  const main = document.querySelector("main");
+  if (main) {
+    main.classList.remove("shake"); void main.offsetWidth; main.classList.add("shake");
+    shakeTimer = setTimeout(() => main.classList.remove("shake"), 500);
+  }
+  revealTimer1 = setTimeout(() => box.classList.add("out"), 1150);
+  revealTimer2 = setTimeout(() => { box.classList.add("hidden"); box.classList.remove("out"); }, 1500);
+}
+function playHpAnim() {
+  if (hpAnimToPct == null) return;
+  const toPct = hpAnimToPct;
+  hpAnimToPct = null;
+  const delay = hpPopDelay;
+  // 初期幅（旧HP）が一度描画されてから目標幅へ変えることで、CSSトランジションを確実に効かせる
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    setTimeout(() => {
+      for (const f of document.querySelectorAll(".hpfill")) f.style.width = toPct + "%";
+    }, delay);
+  }));
 }
 
 // ---------- ポーリング ----------
@@ -589,6 +656,8 @@ window.addEventListener("pointerdown", () => { if (bgm.enabled && !bgm.playing) 
 
 (async () => {
   META = await api("/api/meta");
+  // 結果発表の演出で使う手の画像を先読みしておく（ポップ表示で遅れないように）
+  for (const src of Object.values(HAND_IMG)) { const i = new Image(); i.src = src; }
   bgmBtnUpdate();
   refreshResume();
 })();
