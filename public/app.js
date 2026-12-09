@@ -20,6 +20,10 @@ async function api(path, body) {
   if (!r.ok) throw new Error(j.error || "エラーが発生しました");
   return j;
 }
+// 状態取得パス：ホストのときだけ hostToken を付け、ホスト向け状態（花子さんのとりつき先など）を受け取る
+function statePath() {
+  return `/api/rooms/${code}/state` + (role === "host" && hostToken ? `?hostToken=${encodeURIComponent(hostToken)}` : "");
+}
 function show(id) {
   for (const v of ["view-top", "view-host-setup", "view-host-room", "view-join", "view-char", "view-player-room"])
     $(v).classList.toggle("hidden", v !== id);
@@ -38,7 +42,7 @@ async function resume() {
   if (!s) return;
   role = s.role; code = s.code; hostToken = s.hostToken; playerId = s.playerId; playerToken = s.playerToken;
   try {
-    const j = await api(`/api/rooms/${code}/state`);
+    const j = await api(statePath());
     state = j.state;
     show(role === "host" ? "view-host-room" : "view-player-room");
     render(); startPoll();
@@ -70,6 +74,9 @@ function renderStageSelectors() {
     thumb.alt = "";
     const cur = META.enemies.find(e => e.id === stageSelections[i]);
     if (cur) thumb.src = cur.img;
+    const trait = document.createElement("div");
+    trait.className = "stage-trait";
+    trait.textContent = cur ? `特徴：${cur.trait || ""}` : "";
     const s = document.createElement("select");
     for (const e of META.enemies) {
       const o = document.createElement("option");
@@ -80,12 +87,13 @@ function renderStageSelectors() {
     s.onchange = () => {
       stageSelections[i] = s.value;
       const en = META.enemies.find(e => e.id === s.value);
-      if (en) thumb.src = en.img;
+      if (en) { thumb.src = en.img; trait.textContent = `特徴：${en.trait || ""}`; }
       updateHpPreview();
     };
     row.appendChild(thumb);
     row.appendChild(s);
     lab.appendChild(row);
+    lab.appendChild(trait);
     box.appendChild(lab);
   }
 }
@@ -293,9 +301,13 @@ function enemyHtml() {
   }
   let stageHtml = "";
   if (state.stageCount > 1 && state.stageList) {
-    const chips = state.stageList.map((s, i) =>
-      `<span class="stage-chip ${i === state.stageIndex ? "now" : i < state.stageIndex ? "done" : ""}">第${i + 1}：${esc(s.name)}</span>`).join(" → ");
-    stageHtml = `<p class="stage-banner">第${state.stageIndex + 1}ステージ ／ 全${state.stageCount}ステージ</p><p class="stage-list">${chips}</p>`;
+    // セットリスト一覧：全ステージの敵（サムネイル・名前・特徴）を事前に確認でき、現在のステージも分かる
+    const rows = state.stageList.map((s, i) => {
+      const cls = i === state.stageIndex ? "now" : i < state.stageIndex ? "done" : "";
+      const mark = i === state.stageIndex ? "（▶ たたかっているところ）" : i < state.stageIndex ? "（✓ クリア）" : "";
+      return `<div class="stage-info ${cls}"><img class="stage-thumb" src="${esc(s.img)}" alt=""><div class="stage-info-body"><b>第${i + 1}ステージ：${esc(s.name)}</b>${mark}<br><span class="stage-trait-text">${esc(s.trait || "")}</span></div></div>`;
+    }).join("");
+    stageHtml = `<p class="stage-banner">第${state.stageIndex + 1}ステージ ／ 全${state.stageCount}ステージ</p><div class="stage-infos">${rows}</div>`;
   }
   return `<div class="enemy-hero">${stageHtml}<h2>${esc(e.name)}</h2><div class="enemy-img-wrap"><img src="${esc(e.img)}" alt="">${verdict}</div><p class="note">${esc(e.note)}</p>${hpHtml}${extra}</div>`;
 }
@@ -327,12 +339,12 @@ function resultHtml() {
   else if (r.victory) h += `<div class="banner win">🎉 勝利！</div>`;
   if (r.defeat) h += `<div class="banner lose">全員たおれてしまった…</div>`;
   h += `<p class="myhp">ターン${r.turn} 結果：敵の手は <b>${esc(r.enemyHand)}</b>${r.entries.some(e => e.hand2) ? `（ブースター2回目：${esc(r.enemyHand2)}）` : ""}／敵へのダメージ合計 ${r.totalEnemyDmg}</p>`;
-  if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！</div>`;
+  if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！</div>`;
   if (r.beamFired) h += `<div class="banner">💥 ミュウツーの「はかいこうせん」が発動！</div>`;
   if (r.heavyFired) h += `<div class="banner">🐻 ヘビー・ベビー・ベアー：このターンは味方へのダメージ2倍！</div>`;
   for (const e of r.entries) {
     const oc = e.outcome === "win" ? "かち！" : e.outcome === "draw" ? "あいこ" : e.outcome === "lose" ? "まけ" : "―";
-    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}${e.doubled ? "（2倍適用）" : ""}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
+    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.enemyDmgBlocked ? ` 敵に${e.enemyDmgBlocked}→無効（こんげんのはどう）` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}${e.doubled ? "（2倍適用）" : ""}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
   }
   return h;
 }
@@ -461,7 +473,7 @@ function startPoll() {
   pollTimer = setInterval(async () => {
     if (!code) return;
     try {
-      const j = await api(`/api/rooms/${code}/state`);
+      const j = await api(statePath());
       state = j.state; render();
     } catch { /* ルーム終了時などは無視 */ }
   }, 1500);
@@ -475,7 +487,7 @@ async function syncNow() {
   const inRoom = ["view-host-room", "view-player-room", "view-char"].some(v => !$(v).classList.contains("hidden"));
   if (!inRoom) return;
   try {
-    const j = await api(`/api/rooms/${code}/state`);
+    const j = await api(statePath());
     state = j.state; render();
   } catch { /* ルーム終了時などは無視 */ }
   startPoll();
