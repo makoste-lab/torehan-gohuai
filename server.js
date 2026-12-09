@@ -274,7 +274,7 @@ function resolveTurn(room) {
 
   // ゲンシカイオーガ「こんげんのはどう」発動ターン（4ターンごと）は、敵は味方からのダメージを一切受けない。
   // 通常攻撃・ブースター合計・あいこ時ダメージもすべて無効化し、そのターンは味方がダメージを受けるだけになる。
-  // 味方側の被ダメージ（自分のダメージ＋波動の追加ダメージ）はこの後従来通り加算される。
+  // 味方側の被ダメージは波動の表のみ（かち1／あいこ2／まけ4）で、各キャラ固有の自分ダメージは適用しない（下の波動処理で置き換える）。
   const waveBlock = enemy.special === "kaiooga" && room.turn % 4 === 0;
   if (waveBlock) {
     for (const e of entries) {
@@ -292,9 +292,10 @@ function resolveTurn(room) {
     if (e.skipped) continue;
     const p = room.players.find(x => x.id === e.playerId);
     if (enemy.special === "kaiooga" && room.turn % 4 === 0 && e.outcome) {
+      // 波動ターン：被ダメージは波動の表のみ。キャラ固有の自分ダメージは適用せず、波動分で置き換える。
       e.waveDmg = e.outcome === "win" ? 1 : e.outcome === "draw" ? 2 : 4;
-      e.selfDmg += e.waveDmg;
-      e.note = (e.note ? e.note + "／" : "") + `こんげんのはどう！ 追加ダメージ ${e.waveDmg}`;
+      e.selfDmg = e.waveDmg;
+      e.note = (e.note ? e.note + "／" : "") + `こんげんのはどう -${e.waveDmg}`;
       waveEvents.push({ playerId: p.id, name: p.name, waveDmg: e.waveDmg });
     }
     if (enemy.special === "mewtwo" && room.turn % 3 === 0 && e.outcome === "lose") {
@@ -323,9 +324,12 @@ function resolveTurn(room) {
     const targetEntry = entries.find(e => e.playerId === sub.wallTargetId);
     const target = room.players.find(x => x.id === sub.wallTargetId);
     if (!targetEntry || !target || !target.alive) continue;
-    if (targetEntry.selfDmg > 0 && !targetEntry.wallTakenBy) {
-      const dmg = targetEntry.selfDmg;
-      targetEntry.selfDmg = 0; targetEntry.wallTakenBy = p.id;
+    // 壁が引き受けるのは通常の自分ダメージのみ。波動ダメージ（waveDmg）は引き受け対象外なので差し引く。
+    // 波動ターンは全員の selfDmg が波動分のみになるため、この計算では壁は発動せず消費もしない。
+    const wallableDmg = targetEntry.selfDmg - (targetEntry.waveDmg || 0);
+    if (wallableDmg > 0 && !targetEntry.wallTakenBy) {
+      const dmg = wallableDmg;
+      targetEntry.selfDmg -= dmg; targetEntry.wallTakenBy = p.id;
       const dwarfEntry = entries.find(e => e.playerId === p.id);
       if (dwarfEntry) { dwarfEntry.selfDmg += dmg; dwarfEntry.note = (dwarfEntry.note ? dwarfEntry.note + "／" : "") + `壁：${target.name} のダメージ ${dmg} を引き受けた`; }
       targetEntry.note = (targetEntry.note ? targetEntry.note + "／" : "") + `壁：${p.name} がダメージを引き受けてくれた`;
@@ -375,7 +379,7 @@ function resolveTurn(room) {
   if (!victory && room.players.every(p => !p.alive)) defeat = true;
 
   if (waveEvents.length) {
-    room.log.push(`ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！（${waveEvents.map(w => `${w.name} に +${w.waveDmg}`).join("、")}）`);
+    room.log.push(`ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！味方の被ダメージは波動分のみ（${waveEvents.map(w => `${w.name}：${w.waveDmg}`).join("、")}）`);
   }
   if (beamEvents.length) {
     room.log.push(`ミュウツーの「はかいこうせん」が発動！（${beamEvents.map(w => `${w.name} に追加ダメージ +${w.beamDmg}`).join("、")}）`);

@@ -75,7 +75,7 @@ const ENEMIES = [
   { slide: 22, name: "クッパ",                   hpType: "base", modifier: 8,  note: "規定ハート+8。ブースター使えない", trait: "ブースター禁止", special: "noBooster" },
   { slide: 23, name: "ミニオンズ",               hpType: "base", modifier: 0,  note: "バトル前に代表が1回じゃんけん：かち+4／あいこ+6／まけ+10 を規定HPに上乗せ", trait: "開始前の代表じゃんけんで敵HPが上乗せされる", special: "minions", opening: "minions" },
   { slide: 24, name: "セル",                     hpType: "base", modifier: 10, note: "規定ハート+10。3ターンごとにその時点のHPの倍に回復（上限は初期HP）", trait: "3ターンごとにHPが倍に回復する", special: "healdouble" },
-  { slide: 25, name: "ゲンシカイオーガ",         hpType: "base", modifier: 15, note: "規定HP+15。ブースター使えない。4ターンごとに『こんげんのはどう』：そのターンは敵にダメージが入らず、全員に追加ダメージ（かち-1、あいこ-2、まけ-4）", trait: "ブースター禁止。4ターンごとはどう（そのターンは敵にダメージが入らない）", special: "kaiooga" },
+  { slide: 25, name: "ゲンシカイオーガ",         hpType: "base", modifier: 15, note: "規定HP+15。ブースター使えない。4ターンごとに『こんげんのはどう』：そのターンは敵にダメージが入らず、味方の被ダメージは波動分のみ（かち1、あいこ2、まけ4。キャラ固有の自分ダメージは適用されない）", trait: "ブースター禁止。4ターンごとはどう（そのターンは敵にダメージが入らない）", special: "kaiooga" },
   { slide: 27, name: "ミュウツー",               hpType: "base", modifier: 15, note: "規定ハート+15。3ターン毎に破壊光線、じゃんけん負けの場合-4", trait: "3ターンごとに破壊光線（負けた人に+4ダメージ）", special: "mewtwo" },
   { slide: 28, name: "逃魂（にげたま）",         hpType: "none", modifier: 0,  note: "HPなし。全チーム同時に負けなしで勝利。緩和はじゃんけん2回ごとに-1（1〜2回目は負け0まで、3〜4回目は負け1まで…）", trait: "HPなし。全チーム同時に負けなしで勝利", special: "nigedama" },
   { slide: 29, name: "ファイヤー・アルパカ",     hpType: "teams", modifier: 0, note: "ハート（チーム数）。あいこ10ダメ、負け20ダメ、アイテムなし", trait: "アイテム全禁止。あいこ10ダメ・負け20ダメ", special: "alpaca" },
