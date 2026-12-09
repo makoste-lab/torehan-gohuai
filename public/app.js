@@ -339,12 +339,12 @@ function resultHtml() {
   else if (r.victory) h += `<div class="banner win">🎉 勝利！</div>`;
   if (r.defeat) h += `<div class="banner lose">全員たおれてしまった…</div>`;
   h += `<p class="myhp">ターン${r.turn} 結果：敵の手は <b>${esc(r.enemyHand)}</b>${r.entries.some(e => e.hand2) ? `（ブースター2回目：${esc(r.enemyHand2)}）` : ""}／敵へのダメージ合計 ${r.totalEnemyDmg}</p>`;
-  if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！</div>`;
+  if (r.waveFired) h += `<div class="banner">🌊 ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！味方の被ダメージは波動分のみ！</div>`;
   if (r.beamFired) h += `<div class="banner">💥 ミュウツーの「はかいこうせん」が発動！</div>`;
   if (r.heavyFired) h += `<div class="banner">🐻 ヘビー・ベビー・ベアー：このターンは味方へのダメージ2倍！</div>`;
   for (const e of r.entries) {
     const oc = e.outcome === "win" ? "かち！" : e.outcome === "draw" ? "あいこ" : e.outcome === "lose" ? "まけ" : "―";
-    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.enemyDmgBlocked ? ` 敵に${e.enemyDmgBlocked}→無効（こんげんのはどう）` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}${e.doubled ? "（2倍適用）" : ""}` : ""}${e.waveDmg ? `（うち波動 +${e.waveDmg}）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
+    h += `<div class="result-entry"><b>${esc(e.name)}</b>（${esc(e.charName)}）${e.hand ? ` ${esc(e.hand)}${e.hand2 ? "+" + esc(e.hand2) : ""} → ${oc}` : ""}${e.item ? `［${e.item === "potion" ? "ポーション" : "ブースター"}］` : ""}${e.enemyDmg ? ` 敵に${e.enemyDmg}` : ""}${e.enemyDmgBlocked ? ` 敵に${e.enemyDmgBlocked}→無効（こんげんのはどう）` : ""}${e.selfDmg ? ` 自分に${e.selfDmg}${e.doubled ? "（2倍適用）" : ""}` : ""}${e.waveDmg ? `（波動分のみ）` : ""}${e.beamDmg ? `（うち破壊光線 +${e.beamDmg}）` : ""}${e.heal ? ` ${esc(e.healTargetName || e.name)}を${e.healApplied != null ? e.healApplied : e.heal}回復` : ""}${e.note ? `<br><span class="note">${esc(e.note)}</span>` : ""}</div>`;
   }
   return h;
 }
