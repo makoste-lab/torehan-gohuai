@@ -86,9 +86,9 @@ function publicState(room, viewer) {
   for (const p of room.players) counts[p.charName] = (counts[p.charName] || 0) + 1;
   return {
     code: room.code, phase: room.phase, turn: room.turn,
-    enemy: { id: room.enemy.id, name: room.enemy.name, img: room.enemy.img, note: room.enemy.note, special: room.enemy.special, hpType: room.enemy.hpType },
+    enemy: { id: room.enemy.id, name: room.enemy.name, img: room.enemy.img, note: room.enemy.note, trait: room.enemy.trait, special: room.enemy.special, hpType: room.enemy.hpType },
     stageCount: room.stageCount, stageIndex: room.stageIndex, stageHpMult: stageHpMult(room.stageCount),
-    stageList: room.stageEnemies.map(e => ({ id: e.id, name: e.name, img: e.img })),
+    stageList: room.stageEnemies.map(e => ({ id: e.id, name: e.name, img: e.img, trait: e.trait })),
     gacha: room.gacha ? {
       results: room.gacha.results,
       drawsPerPlayer: room.gacha.drawsPerPlayer,
@@ -99,7 +99,8 @@ function publicState(room, viewer) {
     teamCount: room.teamCount, scaledTeams: room.scaledTeams, maxTeams: MAX_TEAMS, caps: room.caps, charCounts: counts,
     enemyHP: room.enemyHP, enemyMaxHP: room.enemyMaxHP, hpEstimated: room.hpEstimated,
     openingBonus: room.openingBonus, stormBodies: room.stormBodies, stormBodyHP: room.stormBodyHP,
-    representativeId: room.representativeId, possessedId: room.possessedId, pakkunTargetId: room.pakkunTargetId,
+    // 花子さんのとりつき先はホスト向け状態にだけ含める（プレイヤー向けにはターン中一切出さない）
+    representativeId: room.representativeId, possessedId: viewer === "host" ? room.possessedId : null, pakkunTargetId: room.pakkunTargetId,
     nigedamaAllowance: room.enemy.special === "nigedama" ? Math.floor((room.turn - 1) / 2) : null,
     players: room.players.map(p => ({
       id: p.id, name: p.name, charId: p.charId, charName: p.charName,
@@ -146,7 +147,7 @@ function pickPossessed(room) {
     if (alive.length) {
       const t = alive[Math.floor(Math.random() * alive.length)];
       room.possessedId = t.id;
-      room.log.push(`花子さんが「${t.name}」にとりついた！`);
+      // とりつき先はターン中ホスト画面だけに表示する。ログにもここでは書かない（解決後に公開する）
     }
   }
 }
@@ -271,6 +272,17 @@ function resolveTurn(room) {
     room.log.push("うつくしすぎるジャイアン：3回ごとのノーダメージ！");
   }
 
+  // ゲンシカイオーガ「こんげんのはどう」発動ターン（4ターンごと）は、敵は味方からのダメージを一切受けない。
+  // 通常攻撃・ブースター合計・あいこ時ダメージもすべて無効化し、そのターンは味方がダメージを受けるだけになる。
+  // 味方側の被ダメージ（自分のダメージ＋波動の追加ダメージ）はこの後従来通り加算される。
+  const waveBlock = enemy.special === "kaiooga" && room.turn % 4 === 0;
+  if (waveBlock) {
+    for (const e of entries) {
+      if (e.skipped) continue;
+      if (e.enemyDmg > 0) { e.enemyDmgBlocked = e.enemyDmg; e.enemyDmg = 0; }
+    }
+  }
+
   for (const e of entries) totalEnemyDmg += e.enemyDmg;
 
   // 特殊攻撃（自分ダメージ追加）
@@ -363,15 +375,20 @@ function resolveTurn(room) {
   if (!victory && room.players.every(p => !p.alive)) defeat = true;
 
   if (waveEvents.length) {
-    room.log.push(`ゲンシカイオーガの「こんげんのはどう」が発動！（${waveEvents.map(w => `${w.name} に +${w.waveDmg}`).join("、")}）`);
+    room.log.push(`ゲンシカイオーガの「こんげんのはどう」が発動！このターンは敵にダメージが入らない！（${waveEvents.map(w => `${w.name} に +${w.waveDmg}`).join("、")}）`);
   }
   if (beamEvents.length) {
     room.log.push(`ミュウツーの「はかいこうせん」が発動！（${beamEvents.map(w => `${w.name} に追加ダメージ +${w.beamDmg}`).join("、")}）`);
   }
+  if (enemy.special === "hanako" && room.possessedId) {
+    // とりつき先の公開はターン解決後のみ（ターン中はホスト画面だけに表示）
+    const t = room.players.find(p => p.id === room.possessedId);
+    if (t) room.log.push(`花子さんのとりつき先は「${t.name}」でした！`);
+  }
   for (const h of healEvents) {
     room.log.push(`ポーション：${h.fromName} が ${h.toName} を ${h.amount} 回復した`);
   }
-  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveEvents.length > 0, beamFired: beamEvents.length > 0, heavyFired, victory, defeat, stageClear: false };
+  room.lastResult = { turn: room.turn, enemyHand, enemyHand2, entries, totalEnemyDmg, wallEvents, waveFired: waveBlock || waveEvents.length > 0, beamFired: beamEvents.length > 0, heavyFired, victory, defeat, stageClear: false };
   room.log.push(`ターン${room.turn}：敵の手は ${enemyHand}。敵へのダメージ合計 ${totalEnemyDmg}${enemy.special === "nigedama" ? "" : `、敵HP ${room.enemyHP}`}`);
   room.submissions.clear();
   if (victory && room.stageCount > 1 && room.stageIndex < room.stageCount - 1) {
@@ -481,7 +498,7 @@ const server = http.createServer(async (req, res) => {
       const enemyIds = Array.isArray(body.enemyIds) && body.enemyIds.length ? body.enemyIds : [body.enemyId];
       const room = createRoom(enemyIds, body.teamCount);
       if (!room) return sendJSON(res, 400, { error: "敵が見つかりません" });
-      return sendJSON(res, 200, { code: room.code, hostToken: room.hostToken, state: publicState(room) });
+      return sendJSON(res, 200, { code: room.code, hostToken: room.hostToken, state: publicState(room, "host") });
     }
     const room = rooms.get(parts[2]);
     if (!room) return sendJSON(res, 404, { error: "そのコードのルームが見つかりませんでした" });
@@ -489,7 +506,11 @@ const server = http.createServer(async (req, res) => {
     const isHost = body.hostToken && body.hostToken === room.hostToken;
     const player = room.players.find(p => p.id === body.playerId && p.token === body.token);
 
-    if (action === "state" && req.method === "GET") return sendJSON(res, 200, { state: publicState(room) });
+    if (action === "state" && req.method === "GET") {
+      // ホストはクエリの hostToken が一致した場合のみホスト向け状態（とりつき先を含む）を返す
+      const viewer = url.searchParams.get("hostToken") === room.hostToken ? "host" : "player";
+      return sendJSON(res, 200, { state: publicState(room, viewer) });
+    }
     if (action === "join" && req.method === "POST") {
       if (room.phase === "finished") return sendJSON(res, 400, { error: "このルームは終了しました" });
       if (room.phase === "gacha") return sendJSON(res, 400, { error: "ステージクリアのガチャ中です。次のステージが始まったら参戦できます" });
@@ -527,21 +548,21 @@ const server = http.createServer(async (req, res) => {
       room.log.push(lateJoin
         ? `${p.name}（${ch.name}）が途中参戦しました（ハート ${startHp}/${ch.hp} でスタート）`
         : `${p.name}（${ch.name}）が参加しました`);
-      return sendJSON(res, 200, { playerId: p.id, token: p.token, state: publicState(room) });
+      return sendJSON(res, 200, { playerId: p.id, token: p.token, state: publicState(room, "player") });
     }
     if (action === "start" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが開始できます" });
       if (room.phase !== "lobby") return sendJSON(res, 400, { error: "すでに始まっています" });
       if (!room.players.length) return sendJSON(res, 400, { error: "プレイヤーがまだ参加していません" });
       startBattle(room);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "host") });
     }
     if (action === "opening-submit" && req.method === "POST") {
       if (!player) return sendJSON(res, 403, { error: "プレイヤー確認ができません" });
       if (room.phase !== "opening" || room.representativeId !== player.id) return sendJSON(res, 400, { error: "代表じゃんけんの担当ではありません" });
       if (!HANDS.includes(body.hand)) return sendJSON(res, 400, { error: "手を選んでください" });
       resolveOpening(room, player, body.hand);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "player") });
     }
     if (action === "submit" && req.method === "POST") {
       if (!player) return sendJSON(res, 403, { error: "プレイヤー確認ができません" });
@@ -586,26 +607,26 @@ const server = http.createServer(async (req, res) => {
       // 全員そろったら自動で締め切り
       const active = room.players.filter(p => p.alive && !p.resting);
       if (active.every(p => room.submissions.has(p.id))) resolveTurn(room);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "player") });
     }
     if (action === "close" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが締め切れます" });
       if (room.phase !== "battle") return sendJSON(res, 400, { error: "締め切れる状態ではありません" });
       resolveTurn(room);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "host") });
     }
     if (action === "next" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが進められます" });
       if (room.phase !== "result") return sendJSON(res, 400, { error: "次のターンへ進める状態ではありません" });
       room.turn += 1; room.phase = "battle"; pickPossessed(room);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "host") });
     }
     if (action === "gacha" && req.method === "POST") {
       if (!player) return sendJSON(res, 403, { error: "プレイヤー確認ができません" });
       if (room.phase !== "gacha" || !room.gacha) return sendJSON(res, 400, { error: "今はガチャを引けません" });
       if (gachaDrawsLeft(room, player) <= 0) return sendJSON(res, 400, { error: "ガチャはもう引きました" });
       drawGacha(room, player);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "player") });
     }
     if (action === "next-stage" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが進められます" });
@@ -615,7 +636,7 @@ const server = http.createServer(async (req, res) => {
       setupStage(room, room.stageIndex + 1);
       room.log.push(`第${room.stageIndex + 1}ステージ開始！敵：${room.enemy.name}`);
       beginStageBattle(room);
-      return sendJSON(res, 200, { state: publicState(room) });
+      return sendJSON(res, 200, { state: publicState(room, "host") });
     }
     if (action === "end" && req.method === "POST") {
       if (!isHost) return sendJSON(res, 403, { error: "ホストだけが終了できます" });
